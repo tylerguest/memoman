@@ -574,12 +574,7 @@ static void print_stats_line(
 static int soak_memalign_torture(uint32_t seed) {
   uint32_t rng = seed;
   const soak_alloc_api_t* api = soak_backend();
-  size_t iters =
-#ifdef MM_DEBUG
-    2000;
-#else
-    20000;
-#endif
+  size_t iters = 20000;
   if (soak_stress()) iters *= 5;
   iters = soak_iter_override("MM_SOAK_MEMALIGN_ITERS", iters);
   const int verbose = soak_verbose();
@@ -620,12 +615,7 @@ static int soak_memalign_churn(uint32_t seed) {
   const soak_alloc_api_t* api = soak_backend();
   const int verbose = soak_verbose();
   size_t slots_n = 256;
-  size_t iters =
-#ifdef MM_DEBUG
-    2000;
-#else
-    8000;
-#endif
+  size_t iters = 8000;
   if (soak_stress()) {
     iters *= 4;
     slots_n = 512;
@@ -1178,19 +1168,9 @@ static int test_soak(void) {
 
   uint32_t seed0 = 1u;
   size_t seeds = 25;
-  size_t steps =
-#ifdef MM_DEBUG
-    5000;
-#else
-    20000;
-#endif
+  size_t steps = 20000;
   size_t slots_n = 512;
-  unsigned validate_shift =
-#ifdef MM_DEBUG
-    18;
-#else
-    12;
-#endif
+  unsigned validate_shift = 12;
   const int verbose = soak_verbose();
   const size_t progress_every = soak_progress_every();
   const int want_compare = (env_backend && !strcmp(env_backend, "compare"));
@@ -1209,11 +1189,7 @@ static int test_soak(void) {
 
   clock_t t0 = clock();
   if (verbose) {
-#ifdef MM_DEBUG
-    const char* build = "MM_DEBUG";
-#else
-    const char* build = "release";
-#endif
+    const char* build = "default";
     if (want_compare) {
       printf("soak: build=%s backend=compare seed0=0x%08x seeds=%zu steps=%zu slots=%zu validate_shift=%u progress_every=%zu\n",
         build, seed0, seeds, steps, slots_n, validate_shift, progress_every);

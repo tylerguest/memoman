@@ -1,6 +1,5 @@
 #define _GNU_SOURCE
 
-#include <assert.h>
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -386,11 +385,7 @@ static inline tlsf_block_t* block_next_safe(mm_allocator_t* ctrl, tlsf_block_t* 
   return next;
 }
 
-/*
-** Pointer safety helpers (debug mode).
-**
-** In MM_DEBUG builds we can afford to confirm pointer correctness by walking only within its pool.
-*/
+/* Pointer safety helpers. */
 static inline int mm_block_ptr_in_pool(const mm_pool_desc_t* desc, const tlsf_block_t* block) {
   if (!desc || !block) return 0;
   uintptr_t addr = (uintptr_t)block;
@@ -423,67 +418,6 @@ static inline int mm_block_header_sane(const mm_pool_desc_t* desc, const tlsf_bl
   return 1;
 }
 
-#ifdef MM_DEBUG
-#if !defined(MM_DEBUG_ABORT_ON_INVALID_POINTER)
-#define MM_DEBUG_ABORT_ON_INVALID_POINTER 1
-#endif
-
-#if !defined(MM_DEBUG_ABORT_ON_DOUBLE_FREE)
-#define MM_DEBUG_ABORT_ON_DOUBLE_FREE 0
-#endif
-
-static tlsf_block_t* mm_debug_find_block_for_ptr(mm_allocator_t* ctrl, mm_pool_desc_t* desc, const void* ptr) {
-  (void)ctrl;
-  if (!desc || !ptr) return NULL;
-
-  if (((uintptr_t)ptr % ALIGNMENT) != 0) return NULL;
-  tlsf_block_t* epilogue = (tlsf_block_t*)((char*)desc->end - BLOCK_HEADER_OVERHEAD);
-  tlsf_block_t* block = (tlsf_block_t*)desc->start;
-
-  size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
-  for (size_t step = 0; step < max_steps; step++) {
-    size_t sz = block_size(block);
-    if (sz == 0) break;
-
-    if (!mm_block_header_sane(desc, block)) return NULL;
-    if (block_to_user(block) == ptr) return block;
-
-    tlsf_block_t* next = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-    if ((uintptr_t)next > (uintptr_t)epilogue) return NULL;
-    block = next;
-  }
-
-  return NULL;
-}
-
-static tlsf_block_t* mm_debug_find_containing_block(mm_allocator_t* ctrl, mm_pool_desc_t* desc, const void* ptr) {
-  (void)ctrl;
-  if (!desc || !ptr) return NULL;
-  if (((uintptr_t)ptr % ALIGNMENT) != 0) return NULL;
-
-  tlsf_block_t* epilogue = (tlsf_block_t*)((char*)desc->end - BLOCK_HEADER_OVERHEAD);
-  tlsf_block_t* block = (tlsf_block_t*)desc->start;
-
-  size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
-  for (size_t step = 0; step < max_steps; step++) {
-    size_t sz = block_size(block);
-    if (sz == 0) break;
-
-    if (!mm_block_header_sane(desc, block)) return NULL;
-
-    char* user = (char*)block_to_user(block);
-    char* end = user + sz;
-    if ((const char*)ptr >= user && (const char*)ptr < end) return block;
-
-    tlsf_block_t* next = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-    if ((uintptr_t)next > (uintptr_t)epilogue) return NULL;
-    block = next;
-  }
-
-  return NULL;
-}
-#endif
-
 typedef enum {
   MM_PTR_OK = 0,
   MM_PTR_INVALID = 1,
@@ -509,17 +443,6 @@ static inline mm_ptr_check_t mm_ptr_to_block_checked(
   if (!pool_desc) return MM_PTR_INVALID;
   if (out_pool_desc) *out_pool_desc = pool_desc;
 
-#ifdef MM_DEBUG
-  tlsf_block_t* exact = mm_debug_find_block_for_ptr(ctrl, pool_desc, ptr);
-  if (exact) {
-    if (out_block) *out_block = exact;
-    return MM_PTR_OK;
-  }
-
-  tlsf_block_t* containing = mm_debug_find_containing_block(ctrl, pool_desc, ptr);
-  if (containing && block_is_free(containing)) return MM_PTR_STALE_DOUBLE_FREE;
-  return MM_PTR_INVALID;
-#else
   tlsf_block_t* block = user_to_block(ptr);
   if (!mm_block_header_sane(pool_desc, block)) return MM_PTR_INVALID;
   if (block_to_user(block) != ptr) return MM_PTR_INVALID;
@@ -531,15 +454,9 @@ static inline mm_ptr_check_t mm_ptr_to_block_checked(
   }
   if (out_block) *out_block = block;
   return MM_PTR_OK;
-#endif
 }
 
 static inline void block_mark_as_free(mm_allocator_t* ctrl, tlsf_block_t* block) {
-#ifdef MM_DEBUG
-  size_t sz = block_size(block);
-  if (sz < TLSF_MIN_BLOCK_SIZE) return;
-  if (sz > ctrl->total_pool_size) return;
-#endif
   block_set_free(block);
   tlsf_block_t* next = block_next_safe(ctrl, block);
   if (next) {
@@ -856,25 +773,6 @@ int mm_check_pool(pool_t pool) {
   return mm_validate_pool(pool) ? 0 : 1;
 }
 
-#ifdef MM_DEBUG
-static void mm_check_integrity(mm_allocator_t* ctrl) {
-  /*
-  ** Full validation is expensive (walks pools + free lists). In MM_DEBUG we run
-  ** it periodically so debug builds stay usable while still catching corruption.
-  */
-#ifndef MM_DEBUG_VALIDATE_SHIFT
-#define MM_DEBUG_VALIDATE_SHIFT 10 /* validate every 1024 allocator ops */
-#endif
-  static size_t counter = 0;
-  counter++;
-  if ((counter & (((size_t)1u << MM_DEBUG_VALIDATE_SHIFT) - 1u)) == 0) {
-    assert(mm_validate(ctrl) && "Heap integrity check failed");
-  }
-}
-#else
-#define mm_check_integrity(ctrl) ((void)0)
-#endif
-
 /*
 ** Public API.
 */
@@ -1118,7 +1016,6 @@ void mm_remove_pool(tlsf_t tlsf, pool_t pool) {
 void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
   if (!ctrl || bytes == 0) return NULL;
-  mm_check_integrity(ctrl);
 
   if (bytes < TLSF_MIN_BLOCK_SIZE) bytes = TLSF_MIN_BLOCK_SIZE;
   if (bytes >= BLOCK_SIZE_MAX) return NULL;
@@ -1145,48 +1042,28 @@ void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   }
 
   mm_pool_desc_t* pool_desc = pool_desc_for_block(ctrl, block);
-#ifdef MM_DEBUG
-  assert(pool_desc && "allocation returned a block outside any pool");
-#endif
   if (pool_desc) {
     pool_desc->live_allocations++;
   }
 
-  mm_check_integrity(ctrl);
   return block_to_user(block);
 }
 
 void mm_free(tlsf_t tlsf, void* ptr) {
   mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
   if (!ptr || !ctrl) return;
-  mm_check_integrity(ctrl);
 
   mm_pool_desc_t* pool_desc = NULL;
   tlsf_block_t* block = NULL;
   mm_ptr_check_t ptr_status = mm_ptr_to_block_checked(ctrl, ptr, &pool_desc, &block);
   if (ptr_status != MM_PTR_OK) {
-#ifdef MM_DEBUG
-    if (ptr_status == MM_PTR_STALE_DOUBLE_FREE) {
-      if (MM_DEBUG_ABORT_ON_DOUBLE_FREE) assert(!"mm_free: double free");
-      return;
-    }
-    if (MM_DEBUG_ABORT_ON_INVALID_POINTER) assert(!"mm_free: invalid pointer");
-#endif
     return;
   }
 
   if (block_is_free(block)) {
-#ifdef MM_DEBUG
-    if (MM_DEBUG_ABORT_ON_DOUBLE_FREE) {
-      assert(!"mm_free: double free");
-    }
-#endif
     return;
   }
 
-#ifdef MM_DEBUG
-  assert(pool_desc && pool_desc->live_allocations > 0);
-#endif
   if (pool_desc && pool_desc->live_allocations > 0) {
     pool_desc->live_allocations--;
   }
@@ -1195,12 +1072,10 @@ void mm_free(tlsf_t tlsf, void* ptr) {
   block = coalesce(ctrl, block);
   /* Always insert the coalesced block into the free list. */
   insert_free_block(ctrl, block);
-  mm_check_integrity(ctrl);
 }
 
 static int try_realloc_inplace(mm_allocator_t* ctrl, void* ptr, size_t size) {
   if (!ctrl) return -1;
-  mm_check_integrity(ctrl);
 
   /* Handle main heap blocks. */
   {
@@ -1220,7 +1095,6 @@ static int try_realloc_inplace(mm_allocator_t* ctrl, void* ptr, size_t size) {
         remainder = coalesce(ctrl, remainder);
         insert_free_block(ctrl, remainder);
       }
-      mm_check_integrity(ctrl);
       return 0;
     }
 
@@ -1245,7 +1119,6 @@ static int try_realloc_inplace(mm_allocator_t* ctrl, void* ptr, size_t size) {
           remainder = coalesce(ctrl, remainder);
           insert_free_block(ctrl, remainder);
         }
-        mm_check_integrity(ctrl);
         return 0;
       }
     }
@@ -1262,24 +1135,16 @@ void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
     return NULL;
   }
 
-#ifdef MM_DEBUG
   if (!ctrl) return NULL;
-#endif
 
   mm_pool_desc_t* pool_desc = NULL;
   tlsf_block_t* block = NULL;
   mm_ptr_check_t ptr_status = mm_ptr_to_block_checked(ctrl, ptr, &pool_desc, &block);
   if (ptr_status != MM_PTR_OK) {
-#ifdef MM_DEBUG
-    if (MM_DEBUG_ABORT_ON_INVALID_POINTER) assert(!"mm_realloc: invalid pointer");
-#endif
     return NULL;
   }
 
   if (block_is_free(block)) {
-#ifdef MM_DEBUG
-    assert(!"mm_realloc: pointer refers to a free block");
-#endif
     return NULL;
   }
 
@@ -1309,8 +1174,6 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
 
   /* If alignment is <= default alignment, regular malloc suffices. */
   if (align <= ALIGNMENT) return mm_malloc(tlsf, bytes);
-
-  mm_check_integrity(ctrl);
 
   /* Normalize requested size. */
   size_t requested_size = (bytes < TLSF_MIN_BLOCK_SIZE) ? TLSF_MIN_BLOCK_SIZE : bytes;
@@ -1358,7 +1221,6 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
   if (gap) {
     if (gap < gap_minimum) {
       insert_free_block(ctrl, block);
-      mm_check_integrity(ctrl);
       return NULL;
     }
 
@@ -1385,7 +1247,6 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
 
   if (block_size(aligned_block) < requested_size) {
     insert_free_block(ctrl, aligned_block);
-    mm_check_integrity(ctrl);
     return NULL;
   }
 
@@ -1401,14 +1262,10 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
   }
 
   mm_pool_desc_t* pool_desc = pool_desc_for_block(ctrl, aligned_block);
-#ifdef MM_DEBUG
-  assert(pool_desc && "memalign returned a block outside any pool");
-#endif
   if (pool_desc) {
     pool_desc->live_allocations++;
   }
 
-  mm_check_integrity(ctrl);
   return block_to_user(aligned_block);
 }
 

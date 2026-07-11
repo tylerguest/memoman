@@ -69,19 +69,9 @@ static int test_deterministic_stress(void) {
   const char* env_validate = getenv("MM_STRESS_VALIDATE_SHIFT");
 
   uint32_t seed = 0x12345678u;
-  size_t steps =
-#ifdef MM_DEBUG
-    5000;
-#else
-    20000;
-#endif
+  size_t steps = 20000;
   size_t slots_n = 512;
-  unsigned validate_shift =
-#ifdef MM_DEBUG
-    18; /* explicit mm_validate every 262144 ops (MM_DEBUG already validates periodically) */
-#else
-    12; /* explicit mm_validate every 4096 ops */
-#endif
+  unsigned validate_shift = 12; /* explicit mm_validate every 4096 ops */
 
   if (env_seed && *env_seed) seed = (uint32_t)strtoul(env_seed, NULL, 0);
   if (env_steps && *env_steps) steps = (size_t)strtoull(env_steps, NULL, 0);

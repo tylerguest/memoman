@@ -7,8 +7,11 @@ BIN_DIR = tests/bin
 EXTRAS_DIR = extras
 EXTRAS_BIN_DIR = $(EXTRAS_DIR)/bin
 HIST_BIN = $(EXTRAS_BIN_DIR)/latency_histogram
+WCET_BIN = $(EXTRAS_BIN_DIR)/wcet_benchmark
 EXAMPLES_BIN_DIR = examples/bin
 FRAME_LOOP_BIN = $(EXAMPLES_BIN_DIR)/frame_loop
+REALTIME_LOOP_BIN = $(EXAMPLES_BIN_DIR)/realtime_loop
+PARTICLE_DEMO_BIN = $(EXAMPLES_BIN_DIR)/particle_demo
 
 # Heavy/long-running tests should not run under `make run` by default.
 TEST_SRCS = $(filter-out $(TEST_DIR)/test_soak.c,$(wildcard $(TEST_DIR)/*.c))
@@ -20,7 +23,10 @@ SOAK_CONTE_BIN = $(BIN_DIR)/test_soak_conte
 .PHONY: all clean debug benchmark run
 .PHONY: demo
 .PHONY: extras
+.PHONY: wcet
 .PHONY: frame_loop
+.PHONY: realtime_loop
+.PHONY: particle_demo
 .PHONY: soak soak_debug
 .PHONY: soak_30
 .PHONY: soak_rt_30
@@ -59,9 +65,9 @@ clean:
 	rm -f $(BIN_DIR)/*
 	rmdir $(BIN_DIR) 2>/dev/null || true
 
-debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT -DMM_DEBUG=1 -DMM_DEBUG_VALIDATE_SHIFT=10 -DMM_DEBUG_ABORT_ON_INVALID_POINTER=1 -DMM_DEBUG_ABORT_ON_DOUBLE_FREE=0
+debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
 debug: clean $(TEST_BINS)
-	@echo "Built with MM_DEBUG enabled"
+	@echo "Built with debug symbols"
 
 benchmark: CFLAGS = $(BASE_FLAGS) -O3 -DNDEBUG
 benchmark: clean $(TEST_BINS)
@@ -70,13 +76,31 @@ benchmark: clean $(TEST_BINS)
 demo: demo.c $(SRC)
 	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o demo demo.c $(SRC)
 
-extras: $(HIST_BIN)
+extras: $(HIST_BIN) $(WCET_BIN)
+
+wcet: $(WCET_BIN)
+
+$(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC)
+	@mkdir -p $(EXTRAS_BIN_DIR)
+	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(WCET_BIN) $(EXTRAS_DIR)/wcet_benchmark.c $(SRC)
 
 frame_loop: $(FRAME_LOOP_BIN)
 
 $(FRAME_LOOP_BIN): examples/frame_loop.c $(SRC)
 	@mkdir -p $(EXAMPLES_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(FRAME_LOOP_BIN) examples/frame_loop.c $(SRC)
+
+realtime_loop: $(REALTIME_LOOP_BIN)
+
+$(REALTIME_LOOP_BIN): examples/realtime_loop.c $(SRC)
+	@mkdir -p $(EXAMPLES_BIN_DIR)
+	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(REALTIME_LOOP_BIN) examples/realtime_loop.c $(SRC)
+
+particle_demo: $(PARTICLE_DEMO_BIN)
+
+$(PARTICLE_DEMO_BIN): examples/particle_demo.c $(SRC)
+	@mkdir -p $(EXAMPLES_BIN_DIR)
+	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(PARTICLE_DEMO_BIN) examples/particle_demo.c $(SRC)
 
 ifeq ($(wildcard $(CONTE_TLSF_SRC)),)
 $(HIST_BIN): $(EXTRAS_DIR)/latency_histogram.c $(SRC)
@@ -92,7 +116,7 @@ soak: CFLAGS = $(BASE_FLAGS) -O2 -DNDEBUG
 soak: clean $(SOAK_BIN)
 	./$(SOAK_BIN)
 
-soak_debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT -DMM_DEBUG=1 -DMM_DEBUG_VALIDATE_SHIFT=10 -DMM_DEBUG_ABORT_ON_INVALID_POINTER=1 -DMM_DEBUG_ABORT_ON_DOUBLE_FREE=0
+soak_debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
 soak_debug: clean $(SOAK_BIN)
 	./$(SOAK_BIN)
 

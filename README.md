@@ -36,7 +36,9 @@ make run TIMING=1           # show per-test timing
 make run DEBUG=1 TIMING=1   # full output + timing
 make benchmark              # optimized build (for benchmark suite)
 make extras                 # build extras (latency histogram demo)
+make wcet                   # build paper-style worst-case timing benchmark
 ./extras/bin/latency_histogram
+./extras/bin/wcet_benchmark
 ```
 
 Additional soak/benchmark targets are available (see `Makefile`). Some compare targets require a local checkout of
@@ -122,13 +124,11 @@ pool_t mm_get_pool_for_ptr(tlsf_t alloc, const void* ptr);
 int mm_reset(tlsf_t alloc);
 ```
 
-## Debug Builds
+## Safety & Validation
 
-- `make debug` enables `MM_DEBUG`, adding integrity checks and assertions on invalid frees/reallocs.
-- Tunables:
-  - `MM_DEBUG_VALIDATE_SHIFT` (default 10): validate every 2^N ops.
-  - `MM_DEBUG_ABORT_ON_INVALID_POINTER` (default 1).
-  - `MM_DEBUG_ABORT_ON_DOUBLE_FREE` (default 0).
+- memoman has one allocator behavior across builds: invalid frees/reallocs are rejected without mutating allocator state.
+- `mm_validate`, `mm_validate_pool`, `mm_check`, and `mm_check_pool` are explicit validation tools for tests and diagnostics.
+- `make debug` builds with debug symbols; it does not enable a separate allocator mode.
 
 ## Repository Layout
 

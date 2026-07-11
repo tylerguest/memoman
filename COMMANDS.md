@@ -14,7 +14,7 @@ This repo uses `make` targets plus a few environment variables (mostly for the s
   Builds and runs the standard unit test suite (excludes the heavy soak test).
 
 - `make debug`  
-  Builds tests with `MM_DEBUG` enabled (adds extra internal validation/guardrails).
+  Builds tests with debug symbols. memoman has no separate debug allocator mode.
 
 - `make benchmark`  
   Builds tests with `-O3 -DNDEBUG` (optimized, for benchmarking).
@@ -30,12 +30,18 @@ This repo uses `make` targets plus a few environment variables (mostly for the s
 ## Extras
 
 - `make extras`
-  Builds `./extras/bin/latency_histogram` (mixed-size alloc/free latency histogram).
+  Builds `./extras/bin/latency_histogram` and `./extras/bin/wcet_benchmark`.
 
 - `./extras/bin/latency_histogram`
   Runs the latency histogram demo (frame loop, live updates every 250ms).
   Override sample count with `MM_HIST_SAMPLES` (0 = infinite) and report interval with `MM_HIST_REPORT_MS`.
   Frame tuning: `MM_HIST_FRAME_BYTES`, `MM_HIST_BURST_MIN`, `MM_HIST_BURST_MAX`, `MM_HIST_KEEP_MIN`, `MM_HIST_KEEP_MAX`.
+
+- `make wcet`
+  Builds `./extras/bin/wcet_benchmark` (paper-style worst-case operation timing).
+
+- `./extras/bin/wcet_benchmark`
+  Reports min/avg/max/p50/p99 latency for focused allocator cases: worst-case malloc split, free with two-sided coalescing, small malloc, no-coalesce free, memalign, and realloc cases.
 
 - `sudo -E MM_HIST_RT=1 MM_HIST_RT_CPU=2 ./extras/bin/latency_histogram`
   Enables RT-ish mode (CPU pinning + SCHED_FIFO + mlockall). Optional: `MM_HIST_RT_PRIO` (default 80).
@@ -51,7 +57,7 @@ The soak harness lives in `tests/test_soak.c` and prints live stats.
   Runs the soak in “seed/steps” mode (fast), unless `MM_SOAK_SECONDS` is set.
 
 - `make soak_debug`  
-  Runs the soak under `MM_DEBUG`.
+  Runs the soak binary built with debug symbols.
 
 - `make soak_30`  
   Runs the soak for 30 seconds (time mode).

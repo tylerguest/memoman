@@ -4,16 +4,7 @@
 
 #include <stdint.h>
 
-/*
- * These tests exercise the non-MM_DEBUG behavior: invalid pointers should be
- * ignored/return-NULL instead of crashing or corrupting.
- *
- * In MM_DEBUG builds with abort-on-invalid-pointer enabled, these would assert,
- * so we compile them out in that configuration.
- */
-#if defined(MM_DEBUG) && defined(MM_DEBUG_ABORT_ON_INVALID_POINTER) && MM_DEBUG_ABORT_ON_INVALID_POINTER
-int main(void) { return 0; }
-#else
+/* Invalid pointers should be ignored/return NULL instead of crashing or corrupting. */
 
 static int test_free_ignores_non_owned_pointer(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
@@ -154,5 +145,3 @@ int main(void) {
   TEST_SUITE_END();
   TEST_MAIN_END();
 }
-
-#endif
