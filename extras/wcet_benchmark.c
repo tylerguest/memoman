@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #ifndef WCET_POOL_BYTES
@@ -381,6 +382,104 @@ static int bench_realloc_move(bench_ctx_t* ctx, uint64_t* samples, size_t count)
   return validate_checked(ctx, "realloc_move");
 }
 
+static int bench_malloc_after_realloc_guard(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (!reset_checked(ctx, "malloc_after_guard")) return 0;
+
+    void* a = ctx->api->malloc_fn(ctx->alloc, 256u);
+    void* guard = ctx->api->malloc_fn(ctx->alloc, 512u);
+    if (!a || !guard) return 0;
+
+    uint64_t start = now_ns();
+    void* moved = ctx->api->malloc_fn(ctx->alloc, 1024u);
+    uint64_t end = now_ns();
+
+    if (!moved) return 0;
+
+    sink ^= (uintptr_t)moved;
+    samples[i] = end - start;
+
+    ctx->api->free_fn(ctx->alloc, moved);
+    ctx->api->free_fn(ctx->alloc, a);
+    ctx->api->free_fn(ctx->alloc, guard);
+  }
+
+  return validate_checked(ctx, "malloc_after_guard");
+}
+
+static int bench_free_realloc_source(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (!reset_checked(ctx, "free_realloc_source")) return 0;
+
+    void* a = ctx->api->malloc_fn(ctx->alloc, 256u);
+    void* guard = ctx->api->malloc_fn(ctx->alloc, 512u);
+    void* moved = ctx->api->malloc_fn(ctx->alloc, 1024u);
+    if (!a || !guard || !moved) return 0;
+
+    uint64_t start = now_ns();
+    ctx->api->free_fn(ctx->alloc, a);
+    uint64_t end = now_ns();
+
+    sink ^= (uintptr_t)a;
+    samples[i] = end - start;
+
+    ctx->api->free_fn(ctx->alloc, moved);
+    ctx->api->free_fn(ctx->alloc, guard);
+  }
+
+  return validate_checked(ctx, "free_realloc_source");
+}
+
+static int bench_memcpy_256(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (!reset_checked(ctx, "memcpy_256")) return 0;
+
+    void* src = ctx->api->malloc_fn(ctx->alloc, 256u);
+    void* dst = ctx->api->malloc_fn(ctx->alloc, 1024u);
+    if (!src || !dst) return 0;
+
+    uint64_t start = now_ns();
+    memcpy(dst, src, 256u);
+    uint64_t end = now_ns();
+
+    sink ^= (uintptr_t)dst;
+    samples[i] = end - start;
+
+    ctx->api->free_fn(ctx->alloc, dst);
+    ctx->api->free_fn(ctx->alloc, src);
+  }
+
+  return validate_checked(ctx, "memcpy_256");
+}
+
+static int bench_realloc_move_manual(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (!reset_checked(ctx, "realloc_move_manual")) return 0;
+
+    void* a = ctx->api->malloc_fn(ctx->alloc, 256u);
+    void* guard = ctx->api->malloc_fn(ctx->alloc, 512u);
+    if (!a || !guard) return 0;
+
+    uint64_t start = now_ns();
+    void* moved = ctx->api->malloc_fn(ctx->alloc, 1024u);
+    if (moved) {
+      memcpy(moved, a, 256u);
+      ctx->api->free_fn(ctx->alloc, a);
+    }
+    uint64_t end = now_ns();
+
+    if (!moved) return 0;
+
+    sink ^= (uintptr_t)moved;
+    samples[i] = end - start;
+
+    ctx->api->free_fn(ctx->alloc, moved);
+    ctx->api->free_fn(ctx->alloc, guard);
+  }
+
+  return validate_checked(ctx, "realloc_move_manual");
+}
+
 static int run_case(bench_ctx_t* ctx, const bench_case_t* bench, uint64_t* samples, bench_result_t* result) {
   uint64_t* warmup = NULL;
 
@@ -489,6 +588,10 @@ int main(void) {
     {"memalign_64", bench_memalign_64},
     {"realloc_grow_inplace", bench_realloc_grow_inplace},
     {"realloc_move", bench_realloc_move},
+    {"malloc_after_guard", bench_malloc_after_realloc_guard},
+    {"free_realloc_source", bench_free_realloc_source},
+    {"memcpy_256", bench_memcpy_256},
+    {"realloc_move_manual", bench_realloc_move_manual},
   };
 
   const size_t bench_count = sizeof(benches) / sizeof(benches[0]);

@@ -2,7 +2,7 @@
 #include "../src/memoman.h"
 #include <stdint.h>
 
-static int test_reset_fails_with_live_allocations(void) {
+static int test_reset_fails_with_live_blocks(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
   tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
@@ -44,7 +44,7 @@ static int test_reset_succeeds_when_all_free(void) {
 
 int main(void) {
   TEST_SUITE_BEGIN("Reset");
-  RUN_TEST(test_reset_fails_with_live_allocations);
+  RUN_TEST(test_reset_fails_with_live_blocks);
   RUN_TEST(test_reset_succeeds_when_all_free);
   TEST_SUITE_END();
   TEST_MAIN_END();

@@ -24,7 +24,6 @@ typedef struct mm_pool_desc_t {
   char* start;
   char* end;
   size_t bytes;
-  size_t live_allocations;
   int active;
   struct mm_pool_desc_t* next_global;
   struct mm_pool_desc_t* prev_global;

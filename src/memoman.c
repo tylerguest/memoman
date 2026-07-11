@@ -61,7 +61,6 @@ typedef struct mm_pool_desc_t {
   char* start;
   char* end;
   size_t bytes;
-  size_t live_allocations;
   int active;
   struct mm_pool_desc_t* next_global;
   struct mm_pool_desc_t* prev_global;
@@ -339,6 +338,20 @@ static inline tlsf_block_t* user_to_block(void* ptr) {
   return (tlsf_block_t*)((char*)ptr - BLOCK_START_OFFSET);
 }
 
+static inline void copy_realloc_payload(void* dst, const void* src, size_t bytes) {
+  switch (bytes) {
+    case 24u: __builtin_memcpy(dst, src, 24u); return;
+    case 32u: __builtin_memcpy(dst, src, 32u); return;
+    case 40u: __builtin_memcpy(dst, src, 40u); return;
+    case 48u: __builtin_memcpy(dst, src, 48u); return;
+    case 64u: __builtin_memcpy(dst, src, 64u); return;
+    case 128u: __builtin_memcpy(dst, src, 128u); return;
+    case 256u: __builtin_memcpy(dst, src, 256u); return;
+    case 512u: __builtin_memcpy(dst, src, 512u); return;
+    default: memcpy(dst, src, bytes); return;
+  }
+}
+
 
 /*
 ** Pool handle helpers.
@@ -449,51 +462,53 @@ static inline tlsf_block_t* split_block(mm_allocator_t* ctrl, tlsf_block_t* bloc
   return remainder;
 }
 
-static inline tlsf_block_t* coalesce_with_pool(mm_allocator_t* ctrl, mm_pool_desc_t* pool_desc, tlsf_block_t* block) {
-  if (!pool_desc) return block;
-
+static inline tlsf_block_t* coalesce_trusted(mm_allocator_t* ctrl, tlsf_block_t* block) {
   if (block_is_prev_free(block)) {
     tlsf_block_t* prev = block_prev(block);
-    int prev_valid = mm_block_ptr_in_pool(pool_desc, prev) &&
-      mm_block_header_sane(pool_desc, prev) &&
-      block_is_free(prev) &&
-      (block_next_safe(ctrl, prev) == block);
+    remove_free_block(ctrl, prev);
+    size_t combined = block_size(prev) + BLOCK_HEADER_OVERHEAD + block_size(block);
+    block_set_size(prev, combined);
 
-    if (!prev_valid) {
-      block_set_prev_used(block);
-    } else {
-      remove_free_block(ctrl, prev);
-      size_t combined = block_size(prev) + BLOCK_HEADER_OVERHEAD + block_size(block);
-      block_set_size(prev, combined);
-
-      tlsf_block_t* next = block_next_safe(ctrl, prev);
-      if (next && mm_block_ptr_in_pool(pool_desc, next)) {
-        block_set_prev_free(next);
-        block_set_prev(next, prev);
-      }
-      block = prev;
+    tlsf_block_t* next = block_next_safe(ctrl, prev);
+    if (next) {
+      block_set_prev_free(next);
+      block_set_prev(next, prev);
     }
+    block = prev;
   }
 
   tlsf_block_t* next = block_next_safe(ctrl, block);
-  if (next && mm_block_ptr_in_pool(pool_desc, next) && block_is_free(next)) {
-    int next_valid = mm_block_header_sane(pool_desc, next) &&
-      block_is_prev_free(next) &&
-      block_prev(next) == block;
+  if (next && block_is_free(next)) {
+    remove_free_block(ctrl, next);
+    size_t combined = block_size(block) + BLOCK_HEADER_OVERHEAD + block_size(next);
+    block_set_size(block, combined);
 
-    if (next_valid) {
-      remove_free_block(ctrl, next);
-      size_t combined = block_size(block) + BLOCK_HEADER_OVERHEAD + block_size(next);
-      block_set_size(block, combined);
-
-      tlsf_block_t* next_next = block_next_safe(ctrl, block);
-      if (next_next && mm_block_ptr_in_pool(pool_desc, next_next)) {
-        block_set_prev_free(next_next);
-        block_set_prev(next_next, block);
-      }
+    tlsf_block_t* next_next = block_next_safe(ctrl, block);
+    if (next_next) {
+      block_set_prev_free(next_next);
+      block_set_prev(next_next, block);
     }
   }
   return block;
+}
+
+static int pool_all_blocks_free(const mm_pool_desc_t* desc) {
+  if (!desc || !desc->active) return 0;
+
+  tlsf_block_t* block = (tlsf_block_t*)desc->start;
+  tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
+  size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
+
+  for (size_t i = 0; i < max_steps; i++) {
+    size_t sz = block_size(block);
+    if (sz == 0) return (uintptr_t)block == (uintptr_t)epilogue;
+    if (!block_is_free(block)) return 0;
+
+    block = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
+    if ((uintptr_t)block > (uintptr_t)epilogue) return 0;
+  }
+
+  return 0;
 }
 
 /*
@@ -790,10 +805,9 @@ int mm_reset(tlsf_t tlsf) {
 
   /* Refuse to reset if any live allocation exists in any pool. */
   for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    if (!allocator->pools[i].active) continue;
-    if (allocator->pools[i].live_allocations != 0) {
-      return 0;
-    }
+    mm_pool_desc_t* desc = &allocator->pools[i];
+    if (!desc->active) continue;
+    if (!pool_all_blocks_free(desc)) return 0;
   }
 
   allocator->fl_bitmap = 0;
@@ -821,7 +835,6 @@ int mm_reset(tlsf_t tlsf) {
     block_set_prev(epilogue, block);
 
     insert_free_block(allocator, block);
-    desc->live_allocations = 0;
   }
 
   return mm_validate(tlsf);
@@ -890,7 +903,6 @@ pool_t mm_add_pool(tlsf_t tlsf, void* mem, size_t bytes) {
   desc->start = pool_start;
   desc->end = pool_end;
   desc->bytes = aligned_bytes;
-  desc->live_allocations = 0;
   desc->active = 1;
   pool_registry_add(desc);
 
@@ -926,8 +938,6 @@ void mm_remove_pool(tlsf_t tlsf, pool_t pool) {
 
   mm_pool_desc_t* desc = pool_desc_from_handle(allocator, pool);
   if (!desc) return;
-
-  if (desc->live_allocations != 0) return;
 
   tlsf_block_t* block = (tlsf_block_t*)desc->start;
   tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
@@ -965,7 +975,6 @@ void mm_remove_pool(tlsf_t tlsf, pool_t pool) {
   desc->start = NULL;
   desc->end = NULL;
   desc->bytes = 0;
-  desc->live_allocations = 0;
 }
 
 void* mm_malloc(tlsf_t tlsf, size_t bytes) {
@@ -985,8 +994,7 @@ void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   remove_free_block_direct(ctrl, block, fl, sl);
   tlsf_block_t* remainder = split_block(ctrl, block, bytes);
   if (remainder) {
-    mm_pool_desc_t* remainder_pool = pool_desc_for_block(ctrl, remainder);
-    remainder = coalesce_with_pool(ctrl, remainder_pool, remainder);
+    remainder = coalesce_trusted(ctrl, remainder);
     insert_free_block(ctrl, remainder);
   }
 
@@ -994,11 +1002,6 @@ void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   tlsf_block_t* next = block_next_safe(ctrl, block);
   if (next) {
     block_set_prev_used(next);
-  }
-
-  mm_pool_desc_t* pool_desc = pool_desc_for_block(ctrl, block);
-  if (pool_desc) {
-    pool_desc->live_allocations++;
   }
 
   return block_to_user(block);
@@ -1009,98 +1012,69 @@ void mm_free(tlsf_t tlsf, void* ptr) {
   if (!ptr || !ctrl) return;
 
   tlsf_block_t* block = user_to_block(ptr);
-  mm_pool_desc_t* pool_desc = pool_desc_for_block(ctrl, block);
-
-  if (pool_desc && pool_desc->live_allocations > 0) {
-    pool_desc->live_allocations--;
-  }
 
   block_mark_as_free(ctrl, block);
-  block = coalesce_with_pool(ctrl, pool_desc, block);
+  block = coalesce_trusted(ctrl, block);
   /* Always insert the coalesced block into the free list. */
   insert_free_block(ctrl, block);
 }
 
-static int try_realloc_inplace(mm_allocator_t* ctrl, void* ptr, size_t size) {
-  if (!ctrl) return -1;
-
-  /* Handle main heap blocks. */
-  {
-    if ((uintptr_t)ptr % ALIGNMENT != 0) return -1;
-
-    tlsf_block_t* block = user_to_block(ptr);
-
-    size_t current_size = block_size(block);
-    if (size < TLSF_MIN_BLOCK_SIZE) size = TLSF_MIN_BLOCK_SIZE;
-    size_t aligned_size = align_size(size);
-
-    /* Case 1: shrink or same size. */
-    if (aligned_size <= current_size) {
-      tlsf_block_t* remainder = split_block(ctrl, block, aligned_size);
-      if (remainder) {
-        mm_pool_desc_t* remainder_pool = pool_desc_for_block(ctrl, remainder);
-        block_mark_as_free(ctrl, remainder);
-        remainder = coalesce_with_pool(ctrl, remainder_pool, remainder);
-        insert_free_block(ctrl, remainder);
-      }
-      return 0;
-    }
-
-    /* Case 2: grow (try to coalesce with next block). */
-    tlsf_block_t* next = block_next_safe(ctrl, block);
-    if (next && block_is_free(next)) {
-      size_t next_size = block_size(next);
-      size_t combined = current_size + BLOCK_HEADER_OVERHEAD + next_size;
-
-      if (combined >= aligned_size) {
-        remove_free_block(ctrl, next);
-        block_set_size(block, combined);
-
-        tlsf_block_t* next_next = block_next_safe(ctrl, block);
-        if (next_next) {
-          block_set_prev_used(next_next);
-        }
-
-        tlsf_block_t* remainder = split_block(ctrl, block, aligned_size);
-        if (remainder) {
-          mm_pool_desc_t* remainder_pool = pool_desc_for_block(ctrl, remainder);
-          block_mark_as_free(ctrl, remainder);
-          remainder = coalesce_with_pool(ctrl, remainder_pool, remainder);
-          insert_free_block(ctrl, remainder);
-        }
-        return 0;
-      }
-    }
-    return 1; /* Valid, but needs move. */
-  }
-  return -1;
-}
-
 void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
   mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
+
   if (!ptr) return mm_malloc(tlsf, size);
   if (size == 0) {
     mm_free(tlsf, ptr);
     return NULL;
   }
-
   if (!ctrl) return NULL;
+  if ((uintptr_t)ptr % ALIGNMENT != 0) return NULL;
 
   tlsf_block_t* block = user_to_block(ptr);
+  size_t current_size = block_size(block);
 
-  int status = try_realloc_inplace(ctrl, ptr, size);
+  size_t adjusted_size = (size < TLSF_MIN_BLOCK_SIZE) ? TLSF_MIN_BLOCK_SIZE : size;
+  if (adjusted_size > SIZE_MAX - (ALIGNMENT - 1)) return NULL;
+  adjusted_size = align_size(adjusted_size);
+  if (adjusted_size >= BLOCK_SIZE_MAX) return NULL;
 
-  if (status == 0) return ptr; /* In-place success. */
-  if (status == -1) {
-    return NULL;
+  if (adjusted_size <= current_size) {
+    tlsf_block_t* remainder = split_block(ctrl, block, adjusted_size);
+    if (remainder) {
+      block_mark_as_free(ctrl, remainder);
+      remainder = coalesce_trusted(ctrl, remainder);
+      insert_free_block(ctrl, remainder);
+    }
+    return ptr;
   }
 
-  /* Status 1: needs move. */
+  tlsf_block_t* next = block_next_safe(ctrl, block);
+  if (next && block_is_free(next)) {
+    size_t combined_size = current_size + BLOCK_HEADER_OVERHEAD + block_size(next);
+
+    if (combined_size >= adjusted_size) {
+      remove_free_block(ctrl, next);
+      block_set_size(block, combined_size);
+
+      tlsf_block_t* next_next = block_next_safe(ctrl, block);
+      if (next_next) {
+        block_set_prev_used(next_next);
+      }
+
+      tlsf_block_t* remainder = split_block(ctrl, block, adjusted_size);
+      if (remainder) {
+        block_mark_as_free(ctrl, remainder);
+        remainder = coalesce_trusted(ctrl, remainder);
+        insert_free_block(ctrl, remainder);
+      }
+      return ptr;
+    }
+  }
 
   void* new_ptr = mm_malloc(tlsf, size);
   if (new_ptr) {
-    size_t old_usable = block_size(block);
-    memcpy(new_ptr, ptr, (old_usable < size) ? old_usable : size);
+    size_t copy_size = (current_size < size) ? current_size : size;
+    copy_realloc_payload(new_ptr, ptr, copy_size);
     mm_free(tlsf, ptr);
   }
   return new_ptr;
@@ -1199,11 +1173,6 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
   tlsf_block_t* next = block_next_safe(ctrl, aligned_block);
   if (next) {
     block_set_prev_used(next);
-  }
-
-  mm_pool_desc_t* pool_desc = pool_desc_for_block(ctrl, aligned_block);
-  if (pool_desc) {
-    pool_desc->live_allocations++;
   }
 
   return block_to_user(aligned_block);
