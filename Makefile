@@ -7,6 +7,8 @@ BIN_DIR = tests/bin
 EXTRAS_DIR = extras
 EXTRAS_BIN_DIR = $(EXTRAS_DIR)/bin
 HIST_BIN = $(EXTRAS_BIN_DIR)/latency_histogram
+EXAMPLES_BIN_DIR = examples/bin
+FRAME_LOOP_BIN = $(EXAMPLES_BIN_DIR)/frame_loop
 
 # Heavy/long-running tests should not run under `make run` by default.
 TEST_SRCS = $(filter-out $(TEST_DIR)/test_soak.c,$(wildcard $(TEST_DIR)/*.c))
@@ -18,6 +20,7 @@ SOAK_CONTE_BIN = $(BIN_DIR)/test_soak_conte
 .PHONY: all clean debug benchmark run
 .PHONY: demo
 .PHONY: extras
+.PHONY: frame_loop
 .PHONY: soak soak_debug
 .PHONY: soak_30
 .PHONY: soak_rt_30
@@ -68,6 +71,12 @@ demo: demo.c $(SRC)
 	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o demo demo.c $(SRC)
 
 extras: $(HIST_BIN)
+
+frame_loop: $(FRAME_LOOP_BIN)
+
+$(FRAME_LOOP_BIN): examples/frame_loop.c $(SRC)
+	@mkdir -p $(EXAMPLES_BIN_DIR)
+	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(FRAME_LOOP_BIN) examples/frame_loop.c $(SRC)
 
 ifeq ($(wildcard $(CONTE_TLSF_SRC)),)
 $(HIST_BIN): $(EXTRAS_DIR)/latency_histogram.c $(SRC)
