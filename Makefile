@@ -80,9 +80,15 @@ extras: $(HIST_BIN) $(WCET_BIN)
 
 wcet: $(WCET_BIN)
 
+ifeq ($(wildcard $(CONTE_TLSF_SRC)),)
 $(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC)
 	@mkdir -p $(EXTRAS_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(WCET_BIN) $(EXTRAS_DIR)/wcet_benchmark.c $(SRC)
+else
+$(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC) $(CONTE_TLSF_SRC)
+	@mkdir -p $(EXTRAS_BIN_DIR)
+	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -DMM_WCET_HAVE_CONTE_TLSF=1 -Iexamples/matt_conte -o $(WCET_BIN) $(EXTRAS_DIR)/wcet_benchmark.c $(SRC) $(CONTE_TLSF_SRC)
+endif
 
 frame_loop: $(FRAME_LOOP_BIN)
 

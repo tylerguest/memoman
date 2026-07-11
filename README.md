@@ -26,6 +26,7 @@ It targets real-time and embedded workloads where predictability matters more th
 - `mm_add_pool()` requires `mem` and `bytes` aligned to `sizeof(size_t)`; misaligned pools are rejected.
 - Pools must be large enough for allocator overhead and at least one minimum block.
 - `mm_destroy()` is a no-op; the caller owns all memory.
+- TLSF pointer contract: non-NULL pointers passed to `mm_free()` and `mm_realloc()` must be live pointers returned by the same allocator. Invalid pointers, interior pointers, stale pointers, and double frees are undefined behavior.
 
 ## Quick Build & Test
 
@@ -124,9 +125,9 @@ pool_t mm_get_pool_for_ptr(tlsf_t alloc, const void* ptr);
 int mm_reset(tlsf_t alloc);
 ```
 
-## Safety & Validation
+## Validation
 
-- memoman has one allocator behavior across builds: invalid frees/reallocs are rejected without mutating allocator state.
+- memoman follows the TLSF trusted-pointer contract on hot paths.
 - `mm_validate`, `mm_validate_pool`, `mm_check`, and `mm_check_pool` are explicit validation tools for tests and diagnostics.
 - `make debug` builds with debug symbols; it does not enable a separate allocator mode.
 

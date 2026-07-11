@@ -42,6 +42,7 @@ This repo uses `make` targets plus a few environment variables (mostly for the s
 
 - `./extras/bin/wcet_benchmark`
   Reports min/avg/max/p50/p99 latency for focused allocator cases: worst-case malloc split, free with two-sided coalescing, small malloc, no-coalesce free, memalign, and realloc cases.
+  If `examples/matt_conte/tlsf.c` is present, `make wcet` builds the benchmark with side-by-side memoman vs Conte TLSF results.
 
 - `sudo -E MM_HIST_RT=1 MM_HIST_RT_CPU=2 ./extras/bin/latency_histogram`
   Enables RT-ish mode (CPU pinning + SCHED_FIFO + mlockall). Optional: `MM_HIST_RT_PRIO` (default 80).

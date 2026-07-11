@@ -418,44 +418,6 @@ static inline int mm_block_header_sane(const mm_pool_desc_t* desc, const tlsf_bl
   return 1;
 }
 
-typedef enum {
-  MM_PTR_OK = 0,
-  MM_PTR_INVALID = 1,
-  MM_PTR_STALE_DOUBLE_FREE = 2,
-} mm_ptr_check_t;
-
-static inline mm_ptr_check_t mm_ptr_to_block_checked(
-  mm_allocator_t* ctrl,
-  void* ptr,
-  mm_pool_desc_t** out_pool_desc,
-  tlsf_block_t** out_block
-) {
-  if (out_pool_desc) *out_pool_desc = NULL;
-  if (out_block) *out_block = NULL;
-  if (!ctrl || !ptr) return MM_PTR_INVALID;
-
-  if (((uintptr_t)ptr % ALIGNMENT) != 0) return MM_PTR_INVALID;
-
-  pool_t pool = mm_get_pool_for_ptr((tlsf_t)ctrl, ptr);
-  if (!pool) return MM_PTR_INVALID;
-
-  mm_pool_desc_t* pool_desc = pool_desc_from_handle(ctrl, pool);
-  if (!pool_desc) return MM_PTR_INVALID;
-  if (out_pool_desc) *out_pool_desc = pool_desc;
-
-  tlsf_block_t* block = user_to_block(ptr);
-  if (!mm_block_header_sane(pool_desc, block)) return MM_PTR_INVALID;
-  if (block_to_user(block) != ptr) return MM_PTR_INVALID;
-  if (block_is_prev_free(block)) {
-    tlsf_block_t* prev = block_prev(block);
-    if (!mm_block_header_sane(pool_desc, prev)) return MM_PTR_INVALID;
-    if (!block_is_free(prev)) return MM_PTR_INVALID;
-    if (block_next_safe(ctrl, prev) != block) return MM_PTR_INVALID;
-  }
-  if (out_block) *out_block = block;
-  return MM_PTR_OK;
-}
-
 static inline void block_mark_as_free(mm_allocator_t* ctrl, tlsf_block_t* block) {
   block_set_free(block);
   tlsf_block_t* next = block_next_safe(ctrl, block);
@@ -487,8 +449,7 @@ static inline tlsf_block_t* split_block(mm_allocator_t* ctrl, tlsf_block_t* bloc
   return remainder;
 }
 
-static inline tlsf_block_t* coalesce(mm_allocator_t* ctrl, tlsf_block_t* block) {
-  mm_pool_desc_t* pool_desc = pool_desc_for_block(ctrl, block);
+static inline tlsf_block_t* coalesce_with_pool(mm_allocator_t* ctrl, mm_pool_desc_t* pool_desc, tlsf_block_t* block) {
   if (!pool_desc) return block;
 
   if (block_is_prev_free(block)) {
@@ -882,16 +843,10 @@ pool_t mm_get_pool_for_ptr(tlsf_t tlsf, const void* ptr) {
   uintptr_t user_addr = (uintptr_t)ptr;
   if (user_addr < (uintptr_t)BLOCK_START_OFFSET) return NULL;
 
-  uintptr_t block_addr = user_addr - (uintptr_t)BLOCK_START_OFFSET;
-  if ((block_addr % (uintptr_t)ALIGNMENT) != 0) return NULL;
-
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    mm_pool_desc_t* p = &allocator->pools[i];
-    if (!p->active) continue;
-    if (block_addr >= (uintptr_t)p->start && block_addr < (uintptr_t)p->end) return (pool_t)p->start;
-  }
-
-  return NULL;
+  tlsf_block_t* block = (tlsf_block_t*)(user_addr - (uintptr_t)BLOCK_START_OFFSET);
+  mm_pool_desc_t* desc = pool_desc_for_block(allocator, block);
+  if (!desc) return NULL;
+  return (pool_t)desc->start;
 }
 
 pool_t mm_add_pool(tlsf_t tlsf, void* mem, size_t bytes) {
@@ -1030,8 +985,8 @@ void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   remove_free_block_direct(ctrl, block, fl, sl);
   tlsf_block_t* remainder = split_block(ctrl, block, bytes);
   if (remainder) {
-    /* Coalesce remainder with next block if it is free. */
-    remainder = coalesce(ctrl, remainder);
+    mm_pool_desc_t* remainder_pool = pool_desc_for_block(ctrl, remainder);
+    remainder = coalesce_with_pool(ctrl, remainder_pool, remainder);
     insert_free_block(ctrl, remainder);
   }
 
@@ -1053,23 +1008,15 @@ void mm_free(tlsf_t tlsf, void* ptr) {
   mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
   if (!ptr || !ctrl) return;
 
-  mm_pool_desc_t* pool_desc = NULL;
-  tlsf_block_t* block = NULL;
-  mm_ptr_check_t ptr_status = mm_ptr_to_block_checked(ctrl, ptr, &pool_desc, &block);
-  if (ptr_status != MM_PTR_OK) {
-    return;
-  }
-
-  if (block_is_free(block)) {
-    return;
-  }
+  tlsf_block_t* block = user_to_block(ptr);
+  mm_pool_desc_t* pool_desc = pool_desc_for_block(ctrl, block);
 
   if (pool_desc && pool_desc->live_allocations > 0) {
     pool_desc->live_allocations--;
   }
 
   block_mark_as_free(ctrl, block);
-  block = coalesce(ctrl, block);
+  block = coalesce_with_pool(ctrl, pool_desc, block);
   /* Always insert the coalesced block into the free list. */
   insert_free_block(ctrl, block);
 }
@@ -1091,8 +1038,9 @@ static int try_realloc_inplace(mm_allocator_t* ctrl, void* ptr, size_t size) {
     if (aligned_size <= current_size) {
       tlsf_block_t* remainder = split_block(ctrl, block, aligned_size);
       if (remainder) {
+        mm_pool_desc_t* remainder_pool = pool_desc_for_block(ctrl, remainder);
         block_mark_as_free(ctrl, remainder);
-        remainder = coalesce(ctrl, remainder);
+        remainder = coalesce_with_pool(ctrl, remainder_pool, remainder);
         insert_free_block(ctrl, remainder);
       }
       return 0;
@@ -1115,8 +1063,9 @@ static int try_realloc_inplace(mm_allocator_t* ctrl, void* ptr, size_t size) {
 
         tlsf_block_t* remainder = split_block(ctrl, block, aligned_size);
         if (remainder) {
+          mm_pool_desc_t* remainder_pool = pool_desc_for_block(ctrl, remainder);
           block_mark_as_free(ctrl, remainder);
-          remainder = coalesce(ctrl, remainder);
+          remainder = coalesce_with_pool(ctrl, remainder_pool, remainder);
           insert_free_block(ctrl, remainder);
         }
         return 0;
@@ -1137,16 +1086,7 @@ void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
 
   if (!ctrl) return NULL;
 
-  mm_pool_desc_t* pool_desc = NULL;
-  tlsf_block_t* block = NULL;
-  mm_ptr_check_t ptr_status = mm_ptr_to_block_checked(ctrl, ptr, &pool_desc, &block);
-  if (ptr_status != MM_PTR_OK) {
-    return NULL;
-  }
-
-  if (block_is_free(block)) {
-    return NULL;
-  }
+  tlsf_block_t* block = user_to_block(ptr);
 
   int status = try_realloc_inplace(ctrl, ptr, size);
 

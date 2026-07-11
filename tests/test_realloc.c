@@ -33,8 +33,7 @@ static int null_and_zero(void) {
 }
 
 static int invalid_ptr(void) {
-  /* Skipped: Passing invalid pointers causes Undefined Behavior (Segfault) 
-   * now that we don't track pool bounds. */
+  /* Skipped: non-NULL invalid pointers are undefined behavior under the TLSF contract. */
   return 1;
 }
 
