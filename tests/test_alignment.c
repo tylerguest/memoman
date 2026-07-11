@@ -43,8 +43,22 @@ static int test_memalign_basic(void) {
 }
 
 static int test_memalign_gap_adjusts_to_minimum(void) {
-  uint8_t backing[64 * 1024] __attribute__((aligned(16)));
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+  uint8_t backing[64 * 1024 + 64] __attribute__((aligned(16)));
+  void* mem = NULL;
+  size_t mem_bytes = 0;
+
+  for (size_t offset = 0; offset < 64; offset += ALIGNMENT) {
+    uintptr_t pool_user = (uintptr_t)backing + offset + mm_size() + BLOCK_HEADER_OVERHEAD;
+    size_t gap = (64u - (pool_user & 63u)) & 63u;
+    if (gap >= (BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE)) {
+      mem = (void*)(backing + offset);
+      mem_bytes = sizeof(backing) - offset;
+      break;
+    }
+  }
+  ASSERT_NOT_NULL(mem);
+
+  tlsf_t alloc = mm_create_with_pool(mem, mem_bytes);
   ASSERT_NOT_NULL(alloc);
 
   void* p = (mm_memalign)(alloc, 64, 128);
@@ -65,9 +79,20 @@ static int test_memalign_gap_adjusts_to_minimum(void) {
 }
 
 static int test_memalign_no_prefix_when_aligned(void) {
-  uint8_t backing[16 * 1024 + ALIGNMENT] __attribute__((aligned(16)));
-  void* mem = (void*)(backing + ALIGNMENT);
-  tlsf_t alloc = mm_create_with_pool(mem, sizeof(backing) - ALIGNMENT);
+  uint8_t backing[16 * 1024 + 64] __attribute__((aligned(16)));
+  void* mem = NULL;
+  size_t mem_bytes = 0;
+
+  for (size_t offset = 0; offset < 64; offset += ALIGNMENT) {
+    uintptr_t pool_user = (uintptr_t)backing + offset + mm_size() + BLOCK_HEADER_OVERHEAD;
+    if ((pool_user % 16) == 0) {
+      mem = (void*)(backing + offset);
+      mem_bytes = sizeof(backing) - offset;
+      break;
+    }
+  }
+  ASSERT_NOT_NULL(mem);
+  tlsf_t alloc = mm_create_with_pool(mem, mem_bytes);
   ASSERT_NOT_NULL(alloc);
 
   void* p = (mm_memalign)(alloc, 16, 128);

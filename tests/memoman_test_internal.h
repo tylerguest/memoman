@@ -76,7 +76,6 @@ struct mm_allocator_t {
   unsigned int fl_bitmap;
   unsigned int sl_bitmap[FL_INDEX_COUNT];
   tlsf_block_t* blocks[FL_INDEX_COUNT][SL_INDEX_COUNT];
-  size_t current_free_size;
   size_t total_pool_size;
   mm_pool_desc_t pools[MM_MAX_POOLS];
 };

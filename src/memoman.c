@@ -114,7 +114,6 @@ struct mm_allocator_t {
   unsigned int fl_bitmap;
   unsigned int sl_bitmap[FL_INDEX_COUNT];
   tlsf_block_t* blocks[FL_INDEX_COUNT][SL_INDEX_COUNT];
-  size_t current_free_size;
   size_t total_pool_size;
   mm_pool_desc_t pools[MM_MAX_POOLS];
 };
@@ -301,7 +300,6 @@ static void remove_free_block_direct(mm_allocator_t* ctrl, tlsf_block_t* block, 
       ctrl->fl_bitmap &= ~(1U << fl);
     }
   }
-  ctrl->current_free_size -= block_size(block);
 }
 
 static void remove_free_block(mm_allocator_t* ctrl, tlsf_block_t* block) {
@@ -327,7 +325,6 @@ static void insert_free_block(mm_allocator_t* ctrl, tlsf_block_t* block) {
   /* Update bitmaps. */
   ctrl->sl_bitmap[fl] |= (1U << sl);
   ctrl->fl_bitmap |= (1U << fl);
-  ctrl->current_free_size += block_size(block);
 }
 
 static inline void* block_to_user(tlsf_block_t* block) {
@@ -398,6 +395,23 @@ static inline tlsf_block_t* block_next_safe(mm_allocator_t* ctrl, tlsf_block_t* 
   return next;
 }
 
+static inline tlsf_block_t* block_next(tlsf_block_t* block) {
+  return (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + block_size(block));
+}
+
+static inline tlsf_block_t* block_link_next(tlsf_block_t* block) {
+  tlsf_block_t* next = block_next(block);
+  block_set_prev(next, block);
+  return next;
+}
+
+static inline tlsf_block_t* block_absorb(tlsf_block_t* block, tlsf_block_t* next) {
+  size_t combined = block_size(block) + BLOCK_HEADER_OVERHEAD + block_size(next);
+  block_set_size(block, combined);
+  block_link_next(block);
+  return block;
+}
+
 /* Pointer safety helpers. */
 static inline int mm_block_ptr_in_pool(const mm_pool_desc_t* desc, const tlsf_block_t* block) {
   if (!desc || !block) return 0;
@@ -432,12 +446,10 @@ static inline int mm_block_header_sane(const mm_pool_desc_t* desc, const tlsf_bl
 }
 
 static inline void block_mark_as_free(mm_allocator_t* ctrl, tlsf_block_t* block) {
+  (void)ctrl;
+  tlsf_block_t* next = block_link_next(block);
+  block_set_prev_free(next);
   block_set_free(block);
-  tlsf_block_t* next = block_next_safe(ctrl, block);
-  if (next) {
-    block_set_prev_free(next);
-    block_set_prev(next, block);
-  }
 }
 
 static inline tlsf_block_t* split_block(mm_allocator_t* ctrl, tlsf_block_t* block, size_t size) {
@@ -454,11 +466,9 @@ static inline tlsf_block_t* split_block(mm_allocator_t* ctrl, tlsf_block_t* bloc
   block_set_free(remainder);
   block_set_prev_used(remainder); /* Block before remainder is now used. */
 
-  tlsf_block_t* next = block_next_safe(ctrl, remainder);
-  if (next) {
-    block_set_prev_free(next); /* Block before next is now free (remainder). */
-    block_set_prev(next, remainder);
-  }
+  (void)ctrl;
+  tlsf_block_t* next = block_link_next(remainder);
+  block_set_prev_free(next); /* Block before next is now free (remainder). */
   return remainder;
 }
 
@@ -466,28 +476,13 @@ static inline tlsf_block_t* coalesce_trusted(mm_allocator_t* ctrl, tlsf_block_t*
   if (block_is_prev_free(block)) {
     tlsf_block_t* prev = block_prev(block);
     remove_free_block(ctrl, prev);
-    size_t combined = block_size(prev) + BLOCK_HEADER_OVERHEAD + block_size(block);
-    block_set_size(prev, combined);
-
-    tlsf_block_t* next = block_next_safe(ctrl, prev);
-    if (next) {
-      block_set_prev_free(next);
-      block_set_prev(next, prev);
-    }
-    block = prev;
+    block = block_absorb(prev, block);
   }
 
-  tlsf_block_t* next = block_next_safe(ctrl, block);
-  if (next && block_is_free(next)) {
+  tlsf_block_t* next = block_next(block);
+  if (block_is_free(next)) {
     remove_free_block(ctrl, next);
-    size_t combined = block_size(block) + BLOCK_HEADER_OVERHEAD + block_size(next);
-    block_set_size(block, combined);
-
-    tlsf_block_t* next_next = block_next_safe(ctrl, block);
-    if (next_next) {
-      block_set_prev_free(next_next);
-      block_set_prev(next_next, block);
-    }
+    block = block_absorb(block, next);
   }
   return block;
 }
@@ -653,7 +648,6 @@ int mm_validate(tlsf_t tlsf) {
     }
   }
 
-  CHECK(phys_free_bytes == ctrl->current_free_size, "current_free_size mismatch");
   CHECK(phys_free_bytes == free_list_bytes, "Free list bytes mismatch");
   CHECK(phys_free_blocks == free_list_blocks, "Free list blocks mismatch");
 
@@ -813,7 +807,6 @@ int mm_reset(tlsf_t tlsf) {
   allocator->fl_bitmap = 0;
   memset(allocator->sl_bitmap, 0, sizeof(allocator->sl_bitmap));
   memset(allocator->blocks, 0, sizeof(allocator->blocks));
-  allocator->current_free_size = 0;
 
   for (size_t i = 0; i < MM_MAX_POOLS; i++) {
     mm_pool_desc_t* desc = &allocator->pools[i];
@@ -999,10 +992,8 @@ void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   }
 
   block_set_used(block);
-  tlsf_block_t* next = block_next_safe(ctrl, block);
-  if (next) {
-    block_set_prev_used(next);
-  }
+  tlsf_block_t* next = block_next(block);
+  block_set_prev_used(next);
 
   return block_to_user(block);
 }
@@ -1048,18 +1039,16 @@ void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
     return ptr;
   }
 
-  tlsf_block_t* next = block_next_safe(ctrl, block);
-  if (next && block_is_free(next)) {
+  tlsf_block_t* next = block_next(block);
+  if (block_is_free(next)) {
     size_t combined_size = current_size + BLOCK_HEADER_OVERHEAD + block_size(next);
 
     if (combined_size >= adjusted_size) {
       remove_free_block(ctrl, next);
       block_set_size(block, combined_size);
 
-      tlsf_block_t* next_next = block_next_safe(ctrl, block);
-      if (next_next) {
-        block_set_prev_used(next_next);
-      }
+      tlsf_block_t* next_next = block_link_next(block);
+      block_set_prev_used(next_next);
 
       tlsf_block_t* remainder = split_block(ctrl, block, adjusted_size);
       if (remainder) {
@@ -1150,11 +1139,8 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
     block_set_prev_free(aligned_block);
     block_set_prev(aligned_block, block);
 
-    tlsf_block_t* next = block_next_safe(ctrl, aligned_block);
-    if (next) {
-      block_set_prev_free(next);
-      block_set_prev(next, aligned_block);
-    }
+    tlsf_block_t* next = block_link_next(aligned_block);
+    block_set_prev_free(next);
 
     insert_free_block(ctrl, block);
   }
@@ -1170,10 +1156,8 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
   }
 
   block_set_used(aligned_block);
-  tlsf_block_t* next = block_next_safe(ctrl, aligned_block);
-  if (next) {
-    block_set_prev_used(next);
-  }
+  tlsf_block_t* next = block_next(aligned_block);
+  block_set_prev_used(next);
 
   return block_to_user(aligned_block);
 }
