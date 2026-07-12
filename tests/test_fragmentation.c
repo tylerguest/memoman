@@ -27,7 +27,7 @@ static double calculate_fragmentation(void) {
     for (int sl = 0; sl < TLSF_SLI_COUNT; sl++) {
       tlsf_block_t* block = ctrl->blocks[fl][sl];
 
-      while (block != NULL) {
+      while (block != NULL && block != &ctrl->block_null) {
         size_t block_size = block->size & TLSF_SIZE_MASK;
         total_free += block_size;
         free_block_count++;
@@ -57,7 +57,7 @@ static int count_free_blocks(void) {
     if (!((ctrl->fl_bitmap & (1U << fl)))) continue;
     for (int sl = 0; sl < TLSF_SLI_COUNT; sl++) {
       tlsf_block_t* block = ctrl->blocks[fl][sl];
-      while (block != NULL) {
+      while (block != NULL && block != &ctrl->block_null) {
         count++;
         block = block->next_free;
       }

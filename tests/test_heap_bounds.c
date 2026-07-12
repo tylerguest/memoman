@@ -1,58 +1,20 @@
 #include "test_framework.h"
 #include "../src/memoman.h"
 
-/* Access internal TLSF control */
+/*
+** Bounds-checking of non-NULL invalid pointers is intentionally not tested:
+** invalid pointers, interior pointers, stale pointers, and double frees are
+** undefined behavior under the TLSF trusted-pointer contract (see memoman.h).
+*/
 
 static int test_free_null(void) {
   mm_free(NULL);
   return 1;
 }
 
-static int test_free_stack(void) {
-  /* Skipped: Bounds checking removed */
-  return 1;
-}
-
-static int test_free_invalid(void) {
-  /* Skipped: Bounds checking removed */
-  return 1;
-}
-
-static int test_free_before_heap(void) {
-  /* Skipped: Bounds checking removed */
-  return 1;
-}
-
-static int test_free_after_heap(void) {
-  /* Skipped: Bounds checking removed */
-  return 1;
-}
-
-static int test_free_heap_end(void) {
-  /* Skipped: Bounds checking removed */
-  return 1;
-}
-
-static int test_misaligned_free(void) {
-  /* Invalid non-NULL pointers are undefined behavior under the TLSF contract. */
-  return 1;
-}
-
-static int test_large_block_invalid_free(void) {
-  /* Skipped: Bounds checking removed */
-  return 1;
-}
-
 int main(void) {
   TEST_SUITE_BEGIN("Heap Bounds Validation");
   RUN_TEST(test_free_null);
-  RUN_TEST(test_free_stack);
-  RUN_TEST(test_free_invalid);
-  RUN_TEST(test_free_before_heap);
-  RUN_TEST(test_free_after_heap);
-  RUN_TEST(test_free_heap_end);
-  RUN_TEST(test_misaligned_free);
-  RUN_TEST(test_large_block_invalid_free);
   TEST_SUITE_END();
   TEST_MAIN_END();
 }

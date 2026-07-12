@@ -45,6 +45,15 @@ void mm_remove_pool(tlsf_t alloc, pool_t pool);
 void* mm_malloc(tlsf_t alloc, size_t bytes);
 void* mm_memalign(tlsf_t alloc, size_t align, size_t bytes);
 void* mm_realloc(tlsf_t alloc, void* ptr, size_t size);
+
+/*
+** Trusted-pointer contract (TLSF 3.1):
+** The non-NULL pointer passed to mm_free() and mm_realloc() must be a live
+** allocation returned by the same allocator instance. Invalid pointers,
+** interior pointers, stale pointers, and double frees are undefined behavior.
+** Validation helpers (mm_validate / mm_check / mm_check_pool) are diagnostic
+** tools; they are not a defense against invalid pointers on the hot path.
+*/
 void mm_free(tlsf_t alloc, void* ptr);
 
 /* Returns internal block size, not original request size. */

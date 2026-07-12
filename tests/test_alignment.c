@@ -39,6 +39,7 @@ static int test_memalign_basic(void) {
 
   (mm_free)(alloc, p);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -75,6 +76,7 @@ static int test_memalign_gap_adjusts_to_minimum(void) {
 
   (mm_free)(alloc, p);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -104,6 +106,7 @@ static int test_memalign_no_prefix_when_aligned(void) {
 
   (mm_free)(alloc, p);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -137,6 +140,7 @@ static int test_memalign_stress_pattern(void) {
 
   for (size_t k = 0; k < idx; k++) (mm_free)(alloc, ptrs[k]);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 

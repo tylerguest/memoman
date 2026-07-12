@@ -103,6 +103,49 @@ static int test_bitmap_consistency() {
   return 1;
 }
 
+static int test_free_lists_use_block_null_sentinel() {
+  TEST_RESET();
+
+  struct mm_allocator_t* ctrl = (struct mm_allocator_t*)sys_allocator;
+  for (int fl_i = 0; fl_i < TLSF_FLI_MAX; fl_i++) {
+    for (int sl_i = 0; sl_i < TLSF_SLI_COUNT; sl_i++) {
+      if ((ctrl->sl_bitmap[fl_i] & (1U << sl_i)) == 0) {
+        ASSERT_EQ(ctrl->blocks[fl_i][sl_i], &ctrl->block_null);
+      }
+    }
+  }
+
+  void* a = mm_malloc(64);
+  void* b = mm_malloc(64);
+  void* c = mm_malloc(64);
+  ASSERT_NOT_NULL(a);
+  ASSERT_NOT_NULL(b);
+  ASSERT_NOT_NULL(c);
+
+  mm_free(b);
+
+  tlsf_block_t* free_block = get_block(b);
+  size_t free_size = free_block->size & TLSF_SIZE_MASK;
+  int fl = 0, sl = 0;
+  mm_get_mapping_indices(free_size, &fl, &sl);
+
+  tlsf_block_t* head = ctrl->blocks[fl][sl];
+  ASSERT_EQ(head, free_block);
+  ASSERT_EQ(head->prev_free, &ctrl->block_null);
+  ASSERT_EQ(head->next_free, &ctrl->block_null);
+
+  void* d = mm_malloc(64);
+  ASSERT_NOT_NULL(d);
+  ASSERT_EQ(d, b);
+  ASSERT_EQ(ctrl->blocks[fl][sl], &ctrl->block_null);
+  ASSERT((ctrl->sl_bitmap[fl] & (1U << sl)) == 0);
+
+  mm_free(a);
+  mm_free(c);
+  mm_free(d);
+  return 1;
+}
+
 static int test_corruption_catch() {
   printf("Running corruption test... expect crash!\n");
   void* p = mm_malloc(64);
@@ -117,6 +160,7 @@ int main() {
   RUN_TEST(test_coalescing_invariants);
   RUN_TEST(test_ghost_pointer_safety);
   RUN_TEST(test_bitmap_consistency);
+  RUN_TEST(test_free_lists_use_block_null_sentinel);
   if (getenv("MM_RUN_CRASH_TESTS")) {
     RUN_TEST(test_corruption_catch);
   }

@@ -46,17 +46,18 @@ static int test_detects_free_block_missing_from_list(void) {
   tlsf_block_t* head = ctrl->blocks[fl][sl];
   if (head == b) {
     ctrl->blocks[fl][sl] = b->next_free;
-    if (ctrl->blocks[fl][sl]) ctrl->blocks[fl][sl]->prev_free = NULL;
+    if (ctrl->blocks[fl][sl] == &ctrl->block_null) ctrl->blocks[fl][sl] = NULL;
+    else if (ctrl->blocks[fl][sl]) ctrl->blocks[fl][sl]->prev_free = &ctrl->block_null;
   } else {
     /* Find and unlink b from the list. */
     tlsf_block_t* prev = head;
-    for (size_t i = 0; i < 1024 && prev; i++) {
+    for (size_t i = 0; i < 1024 && prev && prev != &ctrl->block_null; i++) {
       if (prev->next_free == b) break;
       prev = prev->next_free;
     }
     ASSERT(prev && prev->next_free == b);
     prev->next_free = b->next_free;
-    if (b->next_free) b->next_free->prev_free = prev;
+    b->next_free->prev_free = prev;
   }
 
   ASSERT(!(mm_validate)(alloc));
