@@ -33,6 +33,7 @@ static int test_get_pool_for_ptr_basic(void) {
   (mm_free)(alloc, a);
   (mm_free)(alloc, b);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -44,6 +45,7 @@ static int test_get_pool_for_ptr_rejects_non_mm_ptrs(void) {
   uint8_t not_from_mm[64] __attribute__((aligned(16)));
   ASSERT_NULL(mm_get_pool_for_ptr(alloc, not_from_mm));
 
+  (mm_destroy)(alloc);
   return 1;
 }
 

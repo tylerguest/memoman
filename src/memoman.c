@@ -266,6 +266,10 @@ static inline tlsf_block_t* search_suitable_block(mm_allocator_t* ctrl, size_t s
   int fl = *fli;
   int sl = *sli;
 
+  /* Rounding in mapping_search can push a request into a bucket above the
+     largest supported size class; such a request can never be satisfied. */
+  if (fl >= FL_INDEX_COUNT) return NULL;
+
   unsigned int sl_map = ctrl->sl_bitmap[fl] & (~0U << sl);
   if (!sl_map) {
     const unsigned int fl_map = ctrl->fl_bitmap & (~0U << (fl + 1));

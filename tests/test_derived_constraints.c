@@ -99,6 +99,8 @@ static int test_split_respects_min_block_size(void) {
   (mm_free)(alloc2, g1);
   (mm_free)(alloc2, g2);
   ASSERT((mm_validate)(alloc2));
+  (mm_destroy)(alloc2);
+  (mm_destroy)(alloc);
 
   return 1;
 }

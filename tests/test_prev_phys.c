@@ -40,6 +40,7 @@ static int test_add_pool_initial_links(void) {
   ASSERT(epilogue->size & TLSF_PREV_FREE);
   ASSERT_EQ(block_prev_link_local(epilogue), first);
 
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -61,6 +62,7 @@ static int test_free_sets_next_prev_link(void) {
   ASSERT_EQ(block_prev_link_local(b2), b1);
 
   (mm_free)(alloc, p2);
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -87,6 +89,7 @@ static int test_split_updates_next_links(void) {
   ASSERT_EQ(block_prev_link_local(next), remainder);
 
   (mm_free)(alloc, small);
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -118,6 +121,7 @@ static int test_realloc_grow_clears_next_prev_free(void) {
   }
 
   (mm_free)(alloc, grown);
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -143,6 +147,7 @@ static int test_realloc_shrink_sets_next_prev_link(void) {
   ASSERT_EQ(block_prev_link_local(next), remainder);
 
   (mm_free)(alloc, shrunk);
+  (mm_destroy)(alloc);
   return 1;
 }
 

@@ -19,6 +19,7 @@ static int test_tlsf_t_and_pool_t_exist_and_work_with_memoman_api(void) {
   (mm_free)(tlsf, p);
   ASSERT((mm_validate)(tlsf));
   ASSERT_EQ((mm_check)(tlsf), 0);
+  (mm_destroy)(tlsf);
   return 1;
 }
 

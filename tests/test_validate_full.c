@@ -23,6 +23,7 @@ static int test_detects_fl_sl_bitmap_mismatch(void) {
   ctrl->sl_bitmap[0] |= 1u;
   ctrl->fl_bitmap &= ~(1u << 0);
   ASSERT(!(mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -61,6 +62,7 @@ static int test_detects_free_block_missing_from_list(void) {
   }
 
   ASSERT(!(mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -80,6 +82,7 @@ static int test_detects_prev_free_inconsistency(void) {
   tlsf_block_t* bb = (tlsf_block_t*)((char*)b - BLOCK_START_OFFSET);
   bb->size &= ~TLSF_PREV_FREE;
   ASSERT(!(mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -108,6 +111,7 @@ static int test_detects_epilogue_corruption(void) {
   /* Force a wrong prev_free state. */
   epilogue->size &= ~TLSF_PREV_FREE;
   ASSERT(!(mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 

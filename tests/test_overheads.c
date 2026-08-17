@@ -36,6 +36,7 @@ static int test_pool_overhead_minimum(void) {
   ASSERT_NOT_NULL(mm_add_pool(alloc, pool, just_enough));
 
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -58,6 +59,7 @@ static int test_block_size_max_behavior(void) {
   ASSERT_GE((mm_block_size)(p), 1024u);
   (mm_free)(alloc, p);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
 
   return 1;
 }

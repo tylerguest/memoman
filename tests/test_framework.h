@@ -30,7 +30,10 @@ static inline void _test_init(void) {
 }
 
 static inline void _test_destroy(void) {
-    if (_test_pool) { free(_test_pool); _test_pool = NULL; }
+    if (_test_pool) {
+        if (_test_allocator) mm_destroy(_test_allocator);
+        free(_test_pool); _test_pool = NULL;
+    }
     _test_allocator = NULL;
 }
 

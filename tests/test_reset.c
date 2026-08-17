@@ -12,6 +12,7 @@ static int test_reset_fails_with_live_blocks(void) {
   ASSERT_EQ((mm_reset)(alloc), 0);
   (mm_free)(alloc, p);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -39,6 +40,7 @@ static int test_reset_succeeds_when_all_free(void) {
   ASSERT_NOT_NULL(c);
   (mm_free)(alloc, c);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 

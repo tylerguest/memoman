@@ -26,6 +26,7 @@ static int test_stack_pool() {
   (mm_free)(alloc, p1);
   
   /* Stack buffer is automatically reclaimed, no leaks */
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -61,6 +62,8 @@ static int test_multiple_pools() {
   ASSERT_LT(p2_addr, mem2_addr + pool_size);
   
   /* 3. Cleanup */
+  (mm_destroy)(a1);
+  (mm_destroy)(a2);
   free(mem1);
   free(mem2);
   return 1;

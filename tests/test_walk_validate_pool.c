@@ -54,6 +54,7 @@ static int test_validate_pool_smoke(void) {
   (mm_free)(alloc, a);
   (mm_free)(alloc, b);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
 
   return 1;
 }
@@ -98,6 +99,7 @@ static int test_walk_pool_counts(void) {
   (mm_free)(alloc, a);
   (mm_free)(alloc, b);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -116,6 +118,7 @@ static int test_validate_pool_detects_corruption(void) {
   block->size = ((size_t)1 << 20) | (block->size & ~TLSF_SIZE_MASK);
 
   ASSERT(!(mm_validate_pool)(p0));
+  (mm_destroy)(alloc);
   return 1;
 }
 

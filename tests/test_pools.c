@@ -34,6 +34,7 @@ static int test_allocation_across_pools(void) {
   uintptr_t diff = (addr1 > addr2) ? (addr1 - addr2) : (addr2 - addr1);
   ASSERT_GT(diff, 4096);
 
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -46,6 +47,7 @@ static int test_add_pool_rejects_misaligned_start(void) {
   void* misaligned = (void*)((uintptr_t)pool2 + 1);
   ASSERT_NULL(mm_add_pool(alloc, misaligned, sizeof(pool2) - 1));
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -57,6 +59,7 @@ static int test_add_pool_rejects_misaligned_size(void) {
   uint8_t pool2[8193] __attribute__((aligned(16)));
   ASSERT_NULL(mm_add_pool(alloc, pool2, sizeof(pool2)));
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -72,6 +75,7 @@ static int test_add_pool_rejects_overlap(void) {
   pool_t overlap = mm_add_pool(alloc, backing + offset, 4096);
   ASSERT_NULL(overlap);
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -100,6 +104,7 @@ static int test_pool_layout_prev_phys_outside_pool(void) {
   tlsf_block_t* epilogue = (tlsf_block_t*)((char*)desc->end - BLOCK_HEADER_OVERHEAD);
   ASSERT(block_size(epilogue) == 0);
   ASSERT(block_is_prev_free(epilogue));
+  (mm_destroy)(alloc);
   return 1;
 }
 

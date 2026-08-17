@@ -25,7 +25,7 @@ It targets real-time and embedded workloads where predictability matters more th
 - `mm_create()` and `mm_create_with_pool()` require control buffers aligned to `sizeof(size_t)`.
 - `mm_add_pool()` requires `mem` and `bytes` aligned to `sizeof(size_t)`; misaligned pools are rejected.
 - Pools must be large enough for allocator overhead and at least one minimum block.
-- `mm_destroy()` is a no-op; the caller owns all memory.
+- `mm_destroy()` unregisters the allocator's pools from internal tracking but does not free memory; the caller owns all memory and must release it. Call `mm_destroy` before reclaiming a pool's storage so internal bookkeeping never references freed memory.
 - TLSF pointer contract: non-NULL pointers passed to `mm_free()` and `mm_realloc()` must be live pointers returned by the same allocator. Invalid pointers, interior pointers, stale pointers, and double frees are undefined behavior.
 
 ## Quick Build & Test
