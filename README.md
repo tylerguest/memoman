@@ -155,3 +155,7 @@ int mm_reset(tlsf_t alloc);
 └── examples/
     └── frame_loop.c, realtime_loop.c, particle_demo.c
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

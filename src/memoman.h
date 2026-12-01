@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef INCLUDED_memoman
 #define INCLUDED_memoman
 
