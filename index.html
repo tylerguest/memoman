@@ -1,0 +1,249 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>memoman: example workloads</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #fbfbfa; --fg: #1d1d1f; --muted: #6b6b70; --line: #e4e4e2; --card: #ffffff;
+    --ok: #1f8a4c; --bad: #c4352b; --warn: #b7791f;
+    --c1: #2f6fde; --c2: #d9622b; --c3: #2a9d8f; --c4: #8e5bd0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416; --fg: #ececef; --muted: #9a9aa2; --line: #2c2c31; --card: #1c1c20;
+      --ok: #4cc283; --bad: #ef6b5f; --warn: #e0a84a;
+      --c1: #6c9cf0; --c2: #f08a57; --c3: #4fc1b3; --c4: #b18cec;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 24px; margin-bottom: 6px; }
+  h1 { font-size: 22px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 34px 0 4px; font-weight: 650; }
+  .sub { color: var(--muted); margin: 0 0 14px; }
+  label { color: var(--muted); }
+  select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line);
+           border-radius: 6px; padding: 3px 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+  .chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 12px; }
+  .chip b { font-weight: 650; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  a { color: var(--c1); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 10px; }
+  .card h3 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
+  .card p { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+  .chart { position: relative; height: 190px; }
+  table.status { border-collapse: collapse; font-size: 12px; width: 100%; }
+  table.status th, table.status td { padding: 3px 6px; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.status th:first-child, table.status td:first-child { text-align: left; color: var(--muted); }
+  .cell { display: inline-block; min-width: 54px; border-radius: 4px; padding: 1px 6px; font-weight: 600; }
+  .cell.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+  .cell.bad { background: color-mix(in srgb, var(--bad) 16%, transparent); }
+  .scroll { overflow-x: auto; }
+  #msg { color: var(--muted); margin-top: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>memoman: example workloads</h1>
+    <label>Branch <select id="branch"></select></label>
+  </header>
+  <p class="sub">One point per push, oldest to newest. Stable metrics come first; latency is measured on shared GitHub runners and is noisy, so watch trends and steps, not single points.</p>
+  <div class="chips" id="chips"></div>
+  <div id="msg">Loading results…</div>
+  <div id="content" hidden>
+    <h2>Correctness</h2>
+    <p class="sub">multi_heap scenarios per run (expected to turn green after the pool-registry fix), and total integrity/validate errors across all workloads (must stay 0).</p>
+    <div class="card scroll"><table class="status" id="status"></table></div>
+    <div class="grid" style="margin-top:14px">
+      <div class="card"><h3>Integrity + validate errors</h3><p>sum over all workloads</p><div class="chart"><canvas id="errors"></canvas></div></div>
+      <div class="card"><h3>multi_heap throughput</h3><p>ops/s with N threads, each on its own heap</p><div class="chart"><canvas id="mh_ops"></canvas></div></div>
+    </div>
+
+    <h2>Footprint and fragmentation (stable)</h2>
+    <p class="sub">Deterministic for a given allocator version: any change here is real.</p>
+    <div class="grid">
+      <div class="card"><h3>mcu_queue: 64 KiB arena</h3><p>control structure vs usable share of the arena (%)</p><div class="chart"><canvas id="mcu_foot"></canvas></div></div>
+      <div class="card"><h3>mcu_queue: allocation failures</h3><p>failed % of attempts, and % of failures where a big-enough block existed (good-fit rounding)</p><div class="chart"><canvas id="mcu_fail"></canvas></div></div>
+      <div class="card"><h3>realloc in place</h3><p>% of reallocs that grew without moving</p><div class="chart"><canvas id="inplace"></canvas></div></div>
+      <div class="card"><h3>Fragmentation</h3><p>largest free block / total free at end (1.0 = one free block)</p><div class="chart"><canvas id="frag"></canvas></div></div>
+    </div>
+
+    <h2>Latency (noisy on shared runners)</h2>
+    <p class="sub">p99 per operation in nanoseconds, converted from TSC ticks with each run's calibration.</p>
+    <div class="grid">
+      <div class="card"><h3>frame_loop p99</h3><p>4 MiB heap, 10,000 frames</p><div class="chart"><canvas id="fl_lat"></canvas></div></div>
+      <div class="card"><h3>frame_loop end-of-frame cleanup</h3><p>freeing all per-frame allocations, p50 / p99 (µs)</p><div class="chart"><canvas id="fl_cleanup"></canvas></div></div>
+      <div class="card"><h3>mcu_queue p99</h3><p>packet buffers on a 64 KiB arena</p><div class="chart"><canvas id="mcu_lat"></canvas></div></div>
+      <div class="card"><h3>doc_store p99</h3><p>record store, realloc-grown fields, 64-byte aligned buffers</p><div class="chart"><canvas id="ds_lat"></canvas></div></div>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COLORS = ["--c1", "--c2", "--c3", "--c4"].map(css);
+const charts = [];
+let runs = [];
+
+const ex = (run, name) => run.examples.find((e) => e.example === name) || null;
+const get = (obj, path) => path.split(".").reduce((o, k) => (o == null ? null : o[k]), obj);
+const toNs = (e, ticks) => (e && ticks != null && e.ticks_per_ns ? ticks / e.ticks_per_ns : null);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const label = (r) => esc(String(r.run.commit || "").slice(0, 7));
+
+function lineChart(id, series, opts = {}) {
+  const el = document.getElementById(id);
+  const data = {
+    labels: runs.map(label),
+    datasets: series.map((s, i) => ({
+      label: s.label,
+      data: runs.map(s.value),
+      borderColor: COLORS[i % COLORS.length],
+      backgroundColor: COLORS[i % COLORS.length],
+      borderWidth: 2, pointRadius: 2.5, pointHoverRadius: 5, tension: 0, spanGaps: true,
+    })),
+  };
+  charts.push(new Chart(el, {
+    type: "line", data,
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      scales: {
+        x: { ticks: { color: css("--muted"), maxRotation: 0, autoSkip: true }, grid: { color: css("--line") } },
+        y: { ticks: { color: css("--muted") }, grid: { color: css("--line") },
+             beginAtZero: opts.zero !== false, suggestedMax: opts.max },
+      },
+      plugins: {
+        legend: { labels: { color: css("--fg"), boxWidth: 10, boxHeight: 10 } },
+        tooltip: { callbacks: {
+          title: (items) => {
+            const r = runs[items[0].dataIndex].run;
+            return `${String(r.commit || "").slice(0, 7)} · ${(r.date || "").slice(0, 16).replace("T", " ")}`;
+          },
+          afterTitle: (items) => runs[items[0].dataIndex].run.message || "",
+        } },
+      },
+    },
+  }));
+}
+
+function renderStatus() {
+  const t = document.getElementById("status");
+  const rows = [["drop_arena", (m) => m.drop_arena], ["recreate", (m) => m.recreate]];
+  for (const n of [1, 2, 4, 8]) rows.push([`threads ${n}`, (m) => (m.threads || []).find((x) => x.n === n)?.status]);
+  const recent = runs.slice(-20);
+  let html = "<tr><th>scenario</th>" + recent.map((r) =>
+    `<th><a href="${esc(r.run.run_url || "#")}" title="${esc(r.run.message)}">${label(r)}</a></th>`).join("") + "</tr>";
+  for (const [name, fn] of rows) {
+    html += `<tr><td>${name}</td>` + recent.map((r) => {
+      const m = ex(r, "multi_heap");
+      const s = m ? fn(m) : null;
+      if (s == null) return "<td>–</td>";
+      return `<td><span class="cell ${s === "ok" ? "ok" : "bad"}">${esc(s)}</span></td>`;
+    }).join("") + "</tr>";
+  }
+  t.innerHTML = html;
+}
+
+function errorsOf(r) {
+  return r.examples.reduce((sum, e) => sum + (e.integrity_errors || 0) + (e.validate_errors || 0), 0);
+}
+
+function renderChips() {
+  const r = runs[runs.length - 1];
+  const m = ex(r, "multi_heap");
+  const errs = errorsOf(r);
+  const chip = (k, v, cls) => `<span class="chip">${k}: <b class="${cls}">${v}</b></span>`;
+  document.getElementById("chips").innerHTML = [
+    chip("latest", `<a href="${esc(r.run.run_url || "#")}">${label(r)}</a>`, ""),
+    chip("unit tests", esc(r.run.tests || "n/a"), r.run.tests === "success" ? "ok" : "bad"),
+    chip("integrity errors", errs, errs ? "bad" : "ok"),
+    chip("multi_heap", m && m.all_ok ? "all ok" : "failing", m && m.all_ok ? "ok" : "bad"),
+    chip("runs on branch", runs.length, ""),
+  ].join("");
+}
+
+function render(branch) {
+  charts.splice(0).forEach((c) => c.destroy());
+  runs = allRuns.filter((r) => r.run.branch === branch);
+  if (!runs.length) return;
+  renderChips();
+  renderStatus();
+
+  lineChart("errors", [{ label: "errors", value: errorsOf }]);
+  lineChart("mh_ops", [1, 2, 4, 8].map((n) => ({
+    label: `${n} thr`,
+    value: (r) => { const t = (ex(r, "multi_heap")?.threads || []).find((x) => x.n === n); return t && t.status === "ok" ? t.ops_per_s : null; },
+  })));
+  lineChart("mcu_foot", [
+    { label: "control %", value: (r) => ex(r, "mcu_queue")?.control_pct },
+    { label: "usable %", value: (r) => ex(r, "mcu_queue")?.usable_pct },
+  ], { max: 100 });
+  lineChart("mcu_fail", [
+    { label: "failed %", value: (r) => ex(r, "mcu_queue")?.fail_pct },
+    { label: "block existed, % of failures", value: (r) => {
+      const e = ex(r, "mcu_queue");
+      if (!e) return null;
+      const f = (e.fail_out_of_memory || 0) + (e.fail_block_existed || 0);
+      return f ? (100 * e.fail_block_existed) / f : 0;
+    } },
+  ]);
+  lineChart("inplace", [
+    { label: "frame_loop", value: (r) => ex(r, "frame_loop")?.realloc_in_place_pct },
+    { label: "doc_store", value: (r) => ex(r, "doc_store")?.realloc_in_place_pct },
+  ], { max: 100 });
+  lineChart("frag", [
+    { label: "frame_loop", value: (r) => get(ex(r, "frame_loop"), "shape.frame_end.largest_over_free") },
+    { label: "doc_store", value: (r) => get(ex(r, "doc_store"), "shape_end.largest_over_free") },
+    { label: "mcu_queue", value: (r) => get(ex(r, "mcu_queue"), "shape_end.largest_over_free") },
+  ], { max: 1 });
+
+  const p99 = (name, op) => (r) => { const e = ex(r, name); return toNs(e, get(e, `${op}.p99`)); };
+  lineChart("fl_lat", ["malloc", "free", "realloc", "memalign64"].map((op) => ({ label: op, value: p99("frame_loop", op) })));
+  lineChart("fl_cleanup", [
+    { label: "p50", value: (r) => { const e = ex(r, "frame_loop"); const v = toNs(e, get(e, "frame_cleanup.p50")); return v == null ? null : v / 1000; } },
+    { label: "p99", value: (r) => { const e = ex(r, "frame_loop"); const v = toNs(e, get(e, "frame_cleanup.p99")); return v == null ? null : v / 1000; } },
+  ]);
+  lineChart("mcu_lat", ["malloc", "free"].map((op) => ({ label: op, value: p99("mcu_queue", op) })));
+  lineChart("ds_lat", ["malloc", "realloc", "free", "memalign64"].map((op) => ({ label: op, value: p99("doc_store", op) })));
+}
+
+let allRuns = [];
+async function main() {
+  const msg = document.getElementById("msg");
+  if (typeof Chart === "undefined") { msg.textContent = "Chart library failed to load (cdn.jsdelivr.net blocked?)."; return; }
+  let text;
+  try {
+    const res = await fetch("data/runs.jsonl", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    text = await res.text();
+  } catch (e) {
+    msg.textContent = "No results yet: data/runs.jsonl is published by the examples workflow on push.";
+    return;
+  }
+  allRuns = text.split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } })
+    .filter((r) => r && r.run && Array.isArray(r.examples));
+  if (!allRuns.length) { msg.textContent = "No runs recorded yet."; return; }
+
+  const branches = [...new Set(allRuns.map((r) => r.run.branch))];
+  const latestBranch = allRuns[allRuns.length - 1].run.branch;
+  const sel = document.getElementById("branch");
+  sel.innerHTML = branches.map((b) => `<option value="${esc(b)}" ${b === latestBranch ? "selected" : ""}>${esc(b)}</option>`).join("");
+  sel.onchange = () => render(sel.value);
+  msg.hidden = true;
+  document.getElementById("content").hidden = false;
+  render(latestBranch);
+}
+main();
+</script>
+</body>
+</html>
