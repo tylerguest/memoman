@@ -252,6 +252,24 @@ Every change ships with tests in the same commit. No item is checked off without
 Ordered by dependency: build the safety net before the big refactors, batch API breaks into one step, and
 measure timing only after the hot paths stop changing. Every step follows the testing policy above.
 
+0. **Baseline example programs (before any fixes).** Realistic workloads that run today, print one JSON
+   result line each, and are rerun after every step so improvements show up as a diff:
+   - `examples/multi_heap.c`: per-thread allocators plus arenas dropped/re-created without `mm_destroy`.
+     Expected baseline: crash/hang (registry). Tracks #3, #19, #25.
+   - `examples/frame_loop.c` (evolved): persistent objects + per-frame transient allocations over many
+     frames; worst-case cycles, fragmentation drift, end-of-frame cleanup cost. Tracks #21, #22, #30.
+   - `examples/mcu_queue.c`: 64 KiB arena, interrupt-style packet buffers; control overhead, usable bytes,
+     failure rate under pressure, worst-case cycles. Tracks #20, #6, #13, #23.
+   - `examples/doc_store.c`: JSON-like tree with `realloc`-grown strings/arrays and 64-byte-aligned SIMD
+     buffers; in-place realloc rate, alignment waste, fragmentation, integrity. Tracks #5, #2, #28, #30.
+   - `scripts/run_examples.sh` builds and runs them and writes `results/<commit>.jsonl`.
+   - Later milestone (after steps 3–5): `malloc` drop-in preload shim; count real programs that run.
+   - **Recorded:** `results/baseline.jsonl` (allocator source unchanged since `f035b1b`). Headlines:
+     multi_heap `drop_arena` crash (SIGSEGV), `recreate` hang, 2/4/8 threads fail `mm_validate` +
+     `mm_validate_pool` (payloads intact); mcu_queue control struct 12.3% of a 64 KiB arena; doc_store
+     realloc in place only 13.6% (frame_loop 99.8%). No integrity errors in any workload.
+   *Tests:* every example verifies its own data (pattern/checksum) and `mm_validate`; an integrity failure
+   is reported in the result line, never silently skipped.
 1. **Safety net.** Makefile dependency tracking (#31) first, then test hygiene (#32: remove the fake test
    and dead code, add `mm_validate` to the 17 files missing it), shared internal header (#16), library
    target (#10), CI with ASan/UBSan at `-O0`/`-O2`/`-O3 -flto` (#11), fuzz harness (#18) that runs random

@@ -11,9 +11,10 @@ EXTRAS_BIN_DIR = $(EXTRAS_DIR)/bin
 HIST_BIN = $(EXTRAS_BIN_DIR)/latency_histogram
 WCET_BIN = $(EXTRAS_BIN_DIR)/wcet_benchmark
 EXAMPLES_BIN_DIR = examples/bin
-FRAME_LOOP_BIN = $(EXAMPLES_BIN_DIR)/frame_loop
-REALTIME_LOOP_BIN = $(EXAMPLES_BIN_DIR)/realtime_loop
-PARTICLE_DEMO_BIN = $(EXAMPLES_BIN_DIR)/particle_demo
+# Baseline workloads (one JSON result line each); run them with scripts/run_examples.sh.
+BASELINE_EXAMPLES = multi_heap frame_loop mcu_queue doc_store
+DEMO_EXAMPLES = realtime_loop particle_demo
+EXAMPLE_BINS = $(addprefix $(EXAMPLES_BIN_DIR)/,$(BASELINE_EXAMPLES) $(DEMO_EXAMPLES))
 
 # Heavy/long-running tests should not run under `make run` by default.
 TEST_SRCS = $(filter-out $(TEST_DIR)/test_soak.c,$(wildcard $(TEST_DIR)/*.c))
@@ -28,9 +29,7 @@ DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 .PHONY: all clean debug benchmark run
 .PHONY: extras
 .PHONY: wcet
-.PHONY: frame_loop
-.PHONY: realtime_loop
-.PHONY: particle_demo
+.PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
 .PHONY: soak soak_debug
 .PHONY: soak_30
 .PHONY: soak_rt_30
@@ -72,23 +71,13 @@ $(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(WCET_BIN) $(EXTRAS_DIR)/wcet_benchmark.c $(SRC)
 
-frame_loop: $(FRAME_LOOP_BIN)
+examples: $(EXAMPLE_BINS)
 
-$(FRAME_LOOP_BIN): examples/frame_loop.c $(SRC) $(LIB_HEADERS)
+$(BASELINE_EXAMPLES) $(DEMO_EXAMPLES): %: $(EXAMPLES_BIN_DIR)/%
+
+$(EXAMPLES_BIN_DIR)/%: examples/%.c examples/ex_common.h $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXAMPLES_BIN_DIR)
-	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(FRAME_LOOP_BIN) examples/frame_loop.c $(SRC)
-
-realtime_loop: $(REALTIME_LOOP_BIN)
-
-$(REALTIME_LOOP_BIN): examples/realtime_loop.c $(SRC) $(LIB_HEADERS)
-	@mkdir -p $(EXAMPLES_BIN_DIR)
-	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(REALTIME_LOOP_BIN) examples/realtime_loop.c $(SRC)
-
-particle_demo: $(PARTICLE_DEMO_BIN)
-
-$(PARTICLE_DEMO_BIN): examples/particle_demo.c $(SRC) $(LIB_HEADERS)
-	@mkdir -p $(EXAMPLES_BIN_DIR)
-	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(PARTICLE_DEMO_BIN) examples/particle_demo.c $(SRC)
+	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -pthread -o $@ $< $(SRC)
 
 $(HIST_BIN): $(EXTRAS_DIR)/latency_histogram.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)

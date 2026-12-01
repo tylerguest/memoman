@@ -45,7 +45,8 @@ make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N fo
 make benchmark && ./tests/bin/benchmark_suite   # throughput (bulk, random churn, binary tree)
 make wcet && ./extras/bin/wcet_benchmark        # per-operation latency (p50/p99/max)
 make extras && ./extras/bin/latency_histogram   # frame-loop latency histogram
-make frame_loop realtime_loop particle_demo     # examples, built into examples/bin/
+make examples                                   # all examples, built into examples/bin/
+./scripts/run_examples.sh                       # baseline workloads -> results/<commit>.jsonl
 ```
 
 Pin benchmark runs to one CPU (`taskset -c N`) for stable numbers.
@@ -140,8 +141,10 @@ int mm_reset(tlsf_t alloc);
 
 ```
 .
+├── LICENSE
 ├── Makefile
 ├── README.md
+├── REVIEW.md                 # review findings, testing policy and plan
 ├── src/
 │   ├── memoman.c
 │   └── memoman.h
@@ -152,8 +155,14 @@ int mm_reset(tlsf_t alloc);
 ├── extras/
 │   ├── wcet_benchmark.c      # per-operation latency
 │   └── latency_histogram.c   # frame-loop latency histogram
-└── examples/
-    └── frame_loop.c, realtime_loop.c, particle_demo.c
+├── examples/
+│   ├── multi_heap.c, frame_loop.c, mcu_queue.c, doc_store.c   # baseline workloads (JSON result line)
+│   ├── ex_common.h           # timing, stats, heap-shape helpers for the examples
+│   └── realtime_loop.c, particle_demo.c                       # demos
+├── scripts/
+│   └── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
+└── results/
+    └── baseline.jsonl        # pre-fix baseline (allocator at f035b1b)
 ```
 
 ## License
