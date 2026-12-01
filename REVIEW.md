@@ -107,7 +107,8 @@ size/overflow guards and `mm_validate`'s corruption checks, the same places bugs
 
 ## Code quality & testing
 
-- [ ] **16. Test header duplicates internal layout**
+- [x] **16. Test header duplicates internal layout** (done: `src/memoman_internal.h`, shared by `memoman.c`
+  and `tests/memoman_test_internal.h`; machine code unchanged)
   `tests/memoman_test_internal.h` copies the block struct, flag bits, pool descriptor and mapping constants by
   hand ("must match src/memoman.c"). #3 and #5 both change these, and a silent mismatch makes tests check the
   wrong layout. Fix: move internals into `src/memoman_internal.h`, included by both. Do this before #3/#5.
@@ -120,6 +121,9 @@ size/overflow guards and `mm_validate`'s corruption checks, the same places bugs
   - The `TLSF_SLI*` / `TLSF_FLI*` alias macros duplicate the real names.
 
 - [ ] **18. No fuzz test, coverage or compiler annotations**
+  - Done: `tests/fuzz/fuzz_ops.c` (random ops, payload patterns, `mm_validate` every 64 ops, seed replay)
+    runs under ASan+UBSan and at -O2 in `make check`. Remaining: a libFuzzer/AFL entry point, coverage in CI,
+    the header annotations below.
   - Add a libFuzzer/AFL harness driving random op sequences with `mm_validate` after each step, plus gcov
     coverage in CI.
   - Header: add `__attribute__((malloc, alloc_size, alloc_align, warn_unused_result))` (behind a portability
@@ -133,7 +137,13 @@ size/overflow guards and `mm_validate`'s corruption checks, the same places bugs
   false passes, and step 1 (#16) moves internals into a header. Fix: header dependencies (`-MMD -MP`) and a
   per-flavour build dir (or a flags stamp file) so a flag change forces a rebuild.
 
-- [ ] **32. Test suite hygiene**
+- [ ] **32. Test suite hygiene** (done in step 1: fake test and dead code removed, every test now ends with
+  `mm_validate` of the shared heap via `RUN_TEST`, own-instance tests validate their heaps, 0-test suites
+  fail, framework self-tests in `tests/selftest/`. Remaining: shim migration (step 3) and the branch-coverage
+  tests below.)
+  - Found while doing it: `test_pool_handles` never destroyed its six stack allocators. Their dangling
+    registry entries made `mm_validate` on the *shared* test heap hang (#3: one leaked allocator breaks
+    others). Fixed in the test by calling `mm_destroy`.
   - `tests/test_pure_allocation.c` is a memoman-vs-`malloc` timing comparison, not a test: it asserts
     nothing and always passes. It was missed when comparisons were removed. Delete it, or turn it into a
     real test.
@@ -291,12 +301,15 @@ measure timing only after the hot paths stop changing. Every step follows the te
      (Ryzen, GCC 15.2), so changes in them are real. p50/p99 latency agrees within ~10 ns; p999/max are noisy.
      multi_heap `drop_arena`/`recreate` fail deterministically, but the thread race is intermittent (CI:
      only 4 threads failed; local: 2/4/8 failed). Thread scaling plateaus at ~2 effective cores on the runner.
-   - Follow-up: doc_store's `memalign_waste_pct` is always 0 (sizes are multiples of 64 and the alignment gap
-     goes back to the free list). Replace it with gap fragments created per `mm_memalign` and pool bytes
-     consumed per aligned byte requested, before step 4 changes alignment (#5).
+   - Follow-up (done in step 1): doc_store's `memalign_waste_pct` was always 0 (sizes are multiples of 64 and
+     the alignment gap goes back to the free list). Replaced by sampled `malloc_cost` / `memalign_cost`:
+     free blocks created per call (memalign +0.37, malloc -0.90) and free bytes consumed per byte requested
+     (memalign 1.006, malloc 1.194). Also new: `malloc_align16_pct` (frame_loop 50.1%, doc_store 46.2%) and a
+     `footprint` line (text 7,801 B, bss 8 B, `mm_validate` stack 12,960 B at -O2).
    *Tests:* every example verifies its own data (pattern/checksum) and `mm_validate`; an integrity failure
    is reported in the result line, never silently skipped.
-1. **Safety net.** Test hygiene (#32: remove the fake test and dead code, add `mm_validate` to the 17 files
+1. **Safety net.** *(Done, except the branch-coverage tests in #32, which move to step 2 with the guards
+   they cover.)* Test hygiene (#32: remove the fake test and dead code, add `mm_validate` to the 17 files
    missing it), shared internal header (#16), fuzz harness moved from scratch into `tests/` (#18), local
    `make check` gate (#11), doc_store metric fix (step 0 follow-up). (#31 done.) Plus, from the dashboard:
    - **ThreadSanitizer** build of `multi_heap` and the unit tests in `make check` and CI. The thread race is
@@ -312,7 +325,9 @@ measure timing only after the hot paths stop changing. Every step follows the te
    sure it is actually rebuilt). Any test that fails once `mm_validate` is added
    is a real bug: record it here before fixing.
 2. **Quick memory-safety fixes.** #1 (pool size check) and #2 (memalign overflow guard), each with a
-   regression test first. Both survive the later refactors.
+   regression test first. Both survive the later refactors. Plus the #32 branch-coverage tests: an edge-size
+   test for every size/overflow guard in `mm_malloc`, `mm_realloc`, `mm_memalign`, `mm_add_pool`, and
+   corruption-injection tests for each `mm_validate` check.
    *Tests:* `test_regress_pool_size` (5 GiB `MAP_NORESERVE` pool is rejected) and `test_regress_memalign_overflow`
    (`mm_memalign(64, SIZE_MAX)` and neighbours return NULL, heap still validates). Both fail before the fix.
 3. **Pool design and API-break batch.** Per-allocator pool list (#3, #19); `mm_reset` semantics (#14, #21);

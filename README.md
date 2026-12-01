@@ -58,7 +58,8 @@ Every push runs the unit tests and the example workloads in GitHub Actions
 (`.github/workflows/examples.yml`) and appends the results to `data/runs.jsonl` on the `gh-pages` branch.
 The charts (`dashboard/index.html`) are served at <https://tylerguest.github.io/memoman/>, one point per
 push, per branch. Footprint and fragmentation metrics are deterministic; latency comes from shared runners
-and is noisy.
+and is noisy. Each run lists the deterministic metrics that changed since the previous run on its branch
+(`scripts/compare_results.py OLD NEW` does the same locally, e.g. against `results/baseline.jsonl`).
 
 ## Minimal Example
 
@@ -172,7 +173,8 @@ int mm_reset(tlsf_t alloc);
 │   └── realtime_loop.c, particle_demo.c                       # demos
 ├── scripts/
 │   ├── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
-│   └── check.sh              # `make check` gate
+│   ├── check.sh              # `make check` gate
+│   └── compare_results.py    # diff the deterministic metrics of two runs
 ├── dashboard/
 │   └── index.html            # results charts, published to GitHub Pages by the workflow
 ├── .github/workflows/

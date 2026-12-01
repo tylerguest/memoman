@@ -42,6 +42,9 @@
   .chart { position: relative; height: 190px; }
   table.status { border-collapse: collapse; font-size: 12px; width: 100%; }
   table.status th, table.status td { padding: 3px 6px; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  details.card { margin: 10px 0 0; }
+  details.card summary { cursor: pointer; color: var(--warn); font-weight: 600; }
+  details.card table { margin-top: 8px; }
   table.status th:first-child, table.status td:first-child { text-align: left; color: var(--muted); }
   .cell { display: inline-block; min-width: 54px; border-radius: 4px; padding: 1px 6px; font-weight: 600; }
   .cell.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); }
@@ -58,6 +61,7 @@
   </header>
   <p class="sub">One point per push, oldest to newest. Stable metrics come first; latency is measured on shared GitHub runners and is noisy, so watch trends and steps, not single points.</p>
   <div class="chips" id="chips"></div>
+  <details class="card" id="changes" hidden><summary></summary><table class="status" id="changes_table"></table></details>
   <div id="msg">Loading results…</div>
   <div id="content" hidden>
     <h2>Correctness</h2>
@@ -75,6 +79,10 @@
       <div class="card"><h3>mcu_queue: allocation failures</h3><p>failed % of attempts, and % of failures where a big-enough block existed (good-fit rounding)</p><div class="chart"><canvas id="mcu_fail"></canvas></div></div>
       <div class="card"><h3>realloc in place</h3><p>% of reallocs that grew without moving</p><div class="chart"><canvas id="inplace"></canvas></div></div>
       <div class="card"><h3>Fragmentation</h3><p>largest free block / total free at end (1.0 = one free block)</p><div class="chart"><canvas id="frag"></canvas></div></div>
+      <div class="card"><h3>malloc alignment</h3><p>% of mm_malloc results that are 16-byte aligned (target 100, #5)</p><div class="chart"><canvas id="align16"></canvas></div></div>
+      <div class="card"><h3>Allocator footprint (bytes)</h3><p>code size and mm_validate stack frame at -O2; control structure (64-bit)</p><div class="chart"><canvas id="footprint"></canvas></div></div>
+      <div class="card"><h3>Fragments created per call</h3><p>doc_store: change in free-block count per call (sampled); memalign gaps show up here</p><div class="chart"><canvas id="frag_calls"></canvas></div></div>
+      <div class="card"><h3>Bytes consumed per byte requested</h3><p>doc_store: free bytes lost per byte requested (sampled; headers, rounding, whole-block fits)</p><div class="chart"><canvas id="consumed"></canvas></div></div>
     </div>
 
     <h2>Latency (noisy on shared runners)</h2>
@@ -158,6 +166,20 @@ function errorsOf(r) {
   return r.examples.reduce((sum, e) => sum + (e.integrity_errors || 0) + (e.validate_errors || 0), 0);
 }
 
+function renderChanges() {
+  const r = runs[runs.length - 1];
+  const box = document.getElementById("changes");
+  const changes = r.run.changes || [];
+  box.hidden = !changes.length;
+  if (!changes.length) return;
+  const fmt = (v) => esc(v === null || v === undefined ? "–" : JSON.stringify(v));
+  box.querySelector("summary").textContent =
+    `${changes.length} stable metric(s) changed vs ${String(r.run.compared_to || "previous run").slice(0, 7)}`;
+  document.getElementById("changes_table").innerHTML =
+    "<tr><th>metric</th><th>before</th><th>after</th></tr>" +
+    changes.map((c) => `<tr><td>${esc(c.metric)}</td><td>${fmt(c.old)}</td><td>${fmt(c.new)}</td></tr>`).join("");
+}
+
 function renderChips() {
   const r = runs[runs.length - 1];
   const m = ex(r, "multi_heap");
@@ -165,9 +187,13 @@ function renderChips() {
   const chip = (k, v, cls) => `<span class="chip">${k}: <b class="${cls}">${v}</b></span>`;
   document.getElementById("chips").innerHTML = [
     chip("latest", `<a href="${esc(r.run.run_url || "#")}">${label(r)}</a>`, ""),
-    chip("unit tests", esc(r.run.tests || "n/a"), r.run.tests === "success" ? "ok" : "bad"),
+    // `check` since make check ran in CI; older runs recorded the unit tests alone as `tests`.
+    chip(r.run.check ? "make check" : "unit tests", esc(r.run.check || r.run.tests || "n/a"),
+         (r.run.check || r.run.tests) === "success" ? "ok" : "bad"),
     chip("integrity errors", errs, errs ? "bad" : "ok"),
     chip("multi_heap", m && m.all_ok ? "all ok" : "failing", m && m.all_ok ? "ok" : "bad"),
+    chip("stable metrics changed", r.run.changes ? r.run.changes.length : "n/a",
+         r.run.changes && r.run.changes.length ? "warn" : ""),
     chip("runs on branch", runs.length, ""),
   ].join("");
 }
@@ -177,6 +203,7 @@ function render(branch) {
   runs = allRuns.filter((r) => r.run.branch === branch);
   if (!runs.length) return;
   renderChips();
+  renderChanges();
   renderStatus();
 
   lineChart("errors", [{ label: "errors", value: errorsOf }]);
@@ -201,6 +228,23 @@ function render(branch) {
     { label: "frame_loop", value: (r) => ex(r, "frame_loop")?.realloc_in_place_pct },
     { label: "doc_store", value: (r) => ex(r, "doc_store")?.realloc_in_place_pct },
   ], { max: 100 });
+  lineChart("align16", [
+    { label: "frame_loop", value: (r) => ex(r, "frame_loop")?.malloc_align16_pct },
+    { label: "doc_store", value: (r) => ex(r, "doc_store")?.malloc_align16_pct },
+  ], { max: 100 });
+  lineChart("footprint", [
+    { label: "code (text)", value: (r) => ex(r, "footprint")?.text_bytes },
+    { label: "mm_validate stack", value: (r) => ex(r, "footprint")?.stack_mm_validate },
+    { label: "control struct", value: (r) => ex(r, "mcu_queue")?.control_bytes },
+  ]);
+  lineChart("frag_calls", [
+    { label: "memalign(64)", value: (r) => get(ex(r, "doc_store"), "memalign_cost.free_blocks_per_call") },
+    { label: "malloc", value: (r) => get(ex(r, "doc_store"), "malloc_cost.free_blocks_per_call") },
+  ], { zero: false });
+  lineChart("consumed", [
+    { label: "memalign(64)", value: (r) => get(ex(r, "doc_store"), "memalign_cost.consumed_per_byte") },
+    { label: "malloc", value: (r) => get(ex(r, "doc_store"), "malloc_cost.consumed_per_byte") },
+  ], { zero: false });
   lineChart("frag", [
     { label: "frame_loop", value: (r) => get(ex(r, "frame_loop"), "shape.frame_end.largest_over_free") },
     { label: "doc_store", value: (r) => get(ex(r, "doc_store"), "shape_end.largest_over_free") },

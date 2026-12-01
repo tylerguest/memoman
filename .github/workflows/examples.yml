@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 #
-# On every push: run the unit tests and the example workloads, then append the
+# On every push: run `make check` (unit tests at every optimization level and
+# under sanitizers, fuzzing, the example workloads), then append the example
 # results to data/runs.jsonl on the gh-pages branch and refresh the dashboard
 # (dashboard/index.html), served by GitHub Pages.
 name: examples
@@ -22,42 +23,42 @@ jobs:
   examples:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Unit tests
-        id: tests
+      # ThreadSanitizer can't map its shadow memory with the runner kernel's
+      # default ASLR entropy (32 bits); 28 is the usual workaround.
+      - name: Allow ThreadSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: make check
+        id: check
         continue-on-error: true
-        run: make run
+        run: make check
 
-      - name: Example workloads
-        id: examples
-        continue-on-error: true
-        run: OUT=results/ci.jsonl scripts/run_examples.sh
-
-      - name: Keep raw results
+      - name: Keep results and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: examples-${{ github.sha }}
-          path: results/ci.jsonl
+          name: check-${{ github.sha }}
+          path: build/check/
           if-no-files-found: warn
 
       - name: Publish to gh-pages
         if: always()
         env:
-          TESTS_OUTCOME: ${{ steps.tests.outcome }}
-          EXAMPLES_OUTCOME: ${{ steps.examples.outcome }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
         run: |
           set -euo pipefail
-          test -s results/ci.jsonl || { echo "no results to publish"; exit 0; }
+          results=build/check/examples.jsonl
+          test -s "$results" || { echo "no results to publish"; exit 0; }
           run_line=$(jq -s -c \
             --arg branch "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg msg "$(git log -1 --format=%s)" \
-            --arg tests "$TESTS_OUTCOME" --arg ex "$EXAMPLES_OUTCOME" \
+            --arg check "$CHECK_OUTCOME" \
             '{run: (.[0].run + {branch: $branch, sha: $sha, run_url: $url, message: $msg,
-                                tests: $tests, examples_outcome: $ex, runner: "github"}),
-              examples: .[1:]}' results/ci.jsonl)
+                                check: $check, runner: "github"}),
+              examples: .[1:]}' "$results")
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -72,7 +73,29 @@ jobs:
             git -C "$pages" rm -rfq .
           fi
 
+          # Compare deterministic metrics with the previous run on this branch
+          # (or the latest master run for a new branch) and record the changes.
           mkdir -p "$pages/data"
+          touch "$pages/data/runs.jsonl"
+          prev="$RUNNER_TEMP/prev.jsonl"
+          for b in "$GITHUB_REF_NAME" master; do
+            jq -c --arg b "$b" 'select(.run.branch == $b)' "$pages/data/runs.jsonl" | tail -n 1 > "$prev"
+            [ -s "$prev" ] && break
+          done
+          if [ -s "$prev" ]; then
+            cur="$RUNNER_TEMP/cur.jsonl"
+            echo "$run_line" > "$cur"
+            scripts/compare_results.py "$prev" "$cur" | tee "$RUNNER_TEMP/changes.txt"
+            changes=$(scripts/compare_results.py "$prev" "$cur" --json)
+            run_line=$(jq -c --argjson c "$changes" --slurpfile p "$prev" \
+              '.run += {changes: $c, compared_to: ($p[0].run.commit)}' "$cur")
+            n=$(jq length <<<"$changes")
+            if [ "$n" -gt 0 ]; then
+              echo "::notice title=Deterministic metrics changed::$n metric(s) changed vs $(jq -r .run.commit "$prev"); see the publish step log"
+              { echo "### Deterministic metrics vs $(jq -r .run.commit "$prev")"; echo '```'; cat "$RUNNER_TEMP/changes.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
           cp dashboard/index.html "$pages/index.html"
           touch "$pages/.nojekyll"
           echo "$run_line" >> "$pages/data/runs.jsonl"
@@ -92,8 +115,8 @@ jobs:
           echo "failed to push gh-pages" >&2
           exit 1
 
-      - name: Fail if tests or examples failed
-        if: steps.tests.outcome == 'failure' || steps.examples.outcome == 'failure'
+      - name: Fail if make check failed
+        if: steps.check.outcome == 'failure'
         run: |
-          echo "unit tests: ${{ steps.tests.outcome }}, examples: ${{ steps.examples.outcome }}"
+          echo "make check failed: see the step log, or the check-<sha> artifact for every log"
           exit 1

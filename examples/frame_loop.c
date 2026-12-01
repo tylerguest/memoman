@@ -38,6 +38,14 @@ static uint8_t arena[ARENA_BYTES] __attribute__((aligned(64)));
 static entity_t entities[MAX_ENTITIES];
 static transient_t transients[MAX_TRANSIENT];
 
+/* Share of mm_malloc results that are 16-byte aligned (REVIEW.md #5). */
+static unsigned long long malloc_calls, malloc_align16;
+
+static void count_align16(const void* p) {
+  malloc_calls++;
+  if (((uintptr_t)p & 15u) == 0) malloc_align16++;
+}
+
 static int check_bytes(const uint8_t* p, size_t n, uint8_t pat) {
   for (size_t i = 0; i < n; i++)
     if (p[i] != pat) return 0;
@@ -97,6 +105,7 @@ int main(void) {
         failures++;
         continue;
       }
+      count_align16(e->p);
       memset(e->p, e->pat, e->n);
       live_entities++;
     }
@@ -118,6 +127,7 @@ int main(void) {
         t->n = 16 + (size_t)(ex_rand(&rs) % 496);
         t->p = (uint8_t*)mm_malloc(mm, t->n);
         ex_lat_add(&lat_malloc, ex_now() - a);
+        if (t->p) count_align16(t->p);
       }
       if (!t->p) {
         failures++;
@@ -133,6 +143,7 @@ int main(void) {
       t->pat = 0xC3;
       t->p = (uint8_t*)mm_malloc(mm, t->n);
       if (t->p) {
+        count_align16(t->p);
         memset(t->p, t->pat, t->n);
         unsigned grows = 1 + (unsigned)(ex_rand(&rs) % 5);
         for (unsigned g = 0; g < grows; g++) {
@@ -188,6 +199,8 @@ int main(void) {
   printf("{\"example\":\"frame_loop\",\"frames\":%u,\"arena_bytes\":%u,\"elapsed_s\":%.3f,\"timer\":\"%s\",\"ticks_per_ns\":%.3f,\"timer_overhead\":%llu,",
     FRAMES, ARENA_BYTES, elapsed, EX_TIMER_UNIT, ex_ticks_per_ns(), (unsigned long long)timer_overhead);
   printf("\"alloc_failures\":%llu,\"integrity_errors\":%llu,\"validate_errors\":%llu,", failures, integrity_errors, validate_errors);
+  printf("\"malloc_calls\":%llu,\"malloc_align16_pct\":%.1f,",
+    malloc_calls, malloc_calls ? 100.0 * (double)malloc_align16 / (double)malloc_calls : 0.0);
   printf("\"realloc_calls\":%llu,\"realloc_in_place_pct\":%.1f,\"peak_used_bytes\":%zu,",
     realloc_calls, realloc_calls ? 100.0 * (double)realloc_in_place / (double)realloc_calls : 0.0, peak_used);
   ex_lat_json("malloc", &lat_malloc);

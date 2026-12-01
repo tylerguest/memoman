@@ -10,7 +10,8 @@
 **
 ** Records are created, mutated and deleted at random. Every field carries
 ** deterministic content that is verified on growth, delete and at the end.
-** Reports realloc in-place rate, memalign waste, fragmentation and latency.
+** Reports realloc in-place rate, malloc 16-byte alignment, the fragmentation
+** cost of malloc vs memalign, heap shape and latency.
 ** Tracks REVIEW.md #5, #2, #28, #30.
 */
 #define _GNU_SOURCE
@@ -39,13 +40,52 @@ static tlsf_t mm;
 static ex_lat_t lat_malloc, lat_realloc, lat_free, lat_memalign;
 static unsigned long long integrity_errors, alloc_failures;
 static unsigned long long realloc_calls, realloc_in_place;
-static unsigned long long memalign_calls, memalign_requested, memalign_block_bytes, misaligned;
+static unsigned long long memalign_calls, misaligned;
+static unsigned long long malloc_calls, malloc_align16;
+static pool_t pool;
+
+/*
+** Fragmentation cost per call, sampled every SAMPLE_EVERY calls (a heap walk
+** before and after, outside the timed region): free blocks created, and pool
+** bytes consumed (free bytes lost) per byte requested.
+*/
+#define SAMPLE_EVERY 64u
+typedef struct {
+  unsigned long long samples;
+  long long free_blocks_delta;
+  unsigned long long requested, consumed;
+} frag_cost_t;
+static frag_cost_t malloc_cost, memalign_cost;
+
+static int sample_due(unsigned long long calls) { return calls % SAMPLE_EVERY == 0; }
+
+static void frag_cost_add(frag_cost_t* c, const ex_heap_t* before, size_t n) {
+  ex_heap_t after = ex_heap_shape(pool);
+  c->samples++;
+  c->free_blocks_delta += (long long)after.free_blocks - (long long)before->free_blocks;
+  c->requested += n;
+  c->consumed += before->free_bytes - after.free_bytes;
+}
+
+static void frag_cost_json(const char* name, const frag_cost_t* c) {
+  printf("\"%s\":{\"samples\":%llu,\"free_blocks_per_call\":%.3f,\"consumed_per_byte\":%.4f}", name, c->samples,
+    c->samples ? (double)c->free_blocks_delta / (double)c->samples : 0.0,
+    c->requested ? (double)c->consumed / (double)c->requested : 0.0);
+}
 
 static void* t_malloc(size_t n) {
+  int sample = sample_due(++malloc_calls);
+  ex_heap_t before;
+  if (sample) before = ex_heap_shape(pool);
   uint64_t a = ex_now();
   void* p = mm_malloc(mm, n);
   ex_lat_add(&lat_malloc, ex_now() - a);
-  if (!p) alloc_failures++;
+  if (!p) {
+    alloc_failures++;
+    return NULL;
+  }
+  if (((uintptr_t)p & 15u) == 0) malloc_align16++;
+  if (sample) frag_cost_add(&malloc_cost, &before, n);
   return p;
 }
 
@@ -67,17 +107,18 @@ static void t_free(void* p) {
 }
 
 static void* t_memalign(size_t n) {
+  int sample = sample_due(++memalign_calls);
+  ex_heap_t before;
+  if (sample) before = ex_heap_shape(pool);
   uint64_t a = ex_now();
   void* p = mm_memalign(mm, 64, n);
   ex_lat_add(&lat_memalign, ex_now() - a);
-  memalign_calls++;
   if (!p) {
     alloc_failures++;
     return NULL;
   }
   if ((uintptr_t)p & 63u) misaligned++;
-  memalign_requested += n;
-  memalign_block_bytes += mm_block_size(p);
+  if (sample) frag_cost_add(&memalign_cost, &before, n);
   return p;
 }
 
@@ -176,7 +217,7 @@ int main(void) {
     printf("{\"example\":\"doc_store\",\"error\":\"create_failed\"}\n");
     return 1;
   }
-  pool_t pool = mm_get_pool(mm);
+  pool = mm_get_pool(mm);
   ex_lat_init(&lat_malloc, OPS * 2);
   ex_lat_init(&lat_realloc, OPS);
   ex_lat_init(&lat_free, OPS * 2);
@@ -221,9 +262,12 @@ int main(void) {
   printf("\"live_records\":%zu,\"peak_live_records\":%zu,\"peak_used_bytes\":%zu,", live, peak_live, peak_used);
   printf("\"alloc_failures\":%llu,\"realloc_calls\":%llu,\"realloc_in_place_pct\":%.1f,",
     alloc_failures, realloc_calls, realloc_calls ? 100.0 * (double)realloc_in_place / (double)realloc_calls : 0.0);
-  printf("\"memalign_calls\":%llu,\"memalign_misaligned\":%llu,\"memalign_waste_pct\":%.2f,",
-    memalign_calls, misaligned,
-    memalign_requested ? 100.0 * (double)(memalign_block_bytes - memalign_requested) / (double)memalign_requested : 0.0);
+  printf("\"malloc_calls\":%llu,\"malloc_align16_pct\":%.1f,\"memalign_calls\":%llu,\"memalign_misaligned\":%llu,",
+    malloc_calls, malloc_calls ? 100.0 * (double)malloc_align16 / (double)malloc_calls : 0.0, memalign_calls, misaligned);
+  frag_cost_json("malloc_cost", &malloc_cost);
+  printf(",");
+  frag_cost_json("memalign_cost", &memalign_cost);
+  printf(",");
   ex_lat_json("malloc", &lat_malloc);
   printf(",");
   ex_lat_json("realloc", &lat_realloc);
