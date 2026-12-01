@@ -23,6 +23,8 @@ static int test_get_pool_nonnull(void) {
   tlsf_t alloc = mm_create_with_pool(pool, sizeof(pool));
   ASSERT_NOT_NULL(alloc);
   ASSERT_NOT_NULL(mm_get_pool(alloc));
+  ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -40,6 +42,7 @@ static int test_add_pool_returns_handle(void) {
   ASSERT(p1 != p0);
 
   ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -70,6 +73,8 @@ static int test_remove_pool_empty_disables_allocation(void) {
   big = (mm_malloc)(alloc, 64 * 1024);
   ASSERT_NULL(big);
 
+  ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -110,6 +115,8 @@ static int test_remove_pool_with_live_alloc_is_noop(void) {
   big = (mm_malloc)(alloc, 64 * 1024);
   ASSERT_NULL(big);
 
+  ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -134,6 +141,8 @@ static int test_remove_pool_rejects_pointer(void) {
   mm_remove_pool(alloc, p2);
   ASSERT((mm_validate)(alloc));
 
+  ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 
@@ -158,6 +167,8 @@ static int test_remove_pool_rejects_overlap_handle(void) {
   mm_remove_pool(alloc, p2);
   ASSERT((mm_validate)(alloc));
 
+  ASSERT((mm_validate)(alloc));
+  (mm_destroy)(alloc);
   return 1;
 }
 

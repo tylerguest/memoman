@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+#
+# The pre-push gate (`make check`). Builds every configuration into
+# build/check/<config>/ (never touches tests/bin) and runs:
+#   1. unit tests at -O0, -O2, -O3 -flto, ASan+UBSan and ThreadSanitizer
+#   2. framework self-tests (must fail: they prove broken tests are caught)
+#   3. the op fuzzer under ASan+UBSan and at -O2
+#   4. multi_heap under ThreadSanitizer
+#   5. the example workloads (scripts/run_examples.sh)
+#
+# Known failures are listed in XFAIL with the REVIEW.md item that fixes them.
+# They are reported but don't fail the gate; one that starts passing does fail
+# it, so the list has to be updated together with the fix.
+#
+# Env:
+#   FUZZ_SECONDS=N   seconds per fuzz configuration (default 10)
+#   JOBS=N           parallel test processes (default: nproc)
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+
+FUZZ_SECONDS=${FUZZ_SECONDS:-10}
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
+CC=${CC:-gcc}
+OUT=build/check
+BASE="-Wall -Wextra -Werror -std=c99 -Isrc"
+
+# name|reason
+XFAIL=(
+  "tsan:multi_heap|#3: the global pool registry is shared between allocators"
+)
+
+declare -A CONFIG=(
+  [O0]="-O0 -g -DDEBUG_OUTPUT"
+  [O2]="-O2 -DNDEBUG"
+  [O3lto]="-O3 -flto -DNDEBUG"
+  [asan]="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
+  [tsan]="-O1 -g -fsanitize=thread"
+)
+CONFIGS=(O0 O2 O3lto asan tsan)
+
+export ASAN_OPTIONS="detect_leaks=1:abort_on_error=0:halt_on_error=1"
+export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+export TSAN_OPTIONS="halt_on_error=1:exitcode=66"
+
+pass=0
+fail=0
+xfail=0
+failures=()
+
+xfail_reason() {
+  local entry
+  for entry in "${XFAIL[@]}"; do
+    if [ "${entry%%|*}" = "$1" ]; then
+      echo "${entry#*|}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# result <name> <exit-status> <logfile>
+result() {
+  local name=$1 status=$2 log=$3 reason
+  if reason=$(xfail_reason "$name"); then
+    if [ "$status" -ne 0 ]; then
+      xfail=$((xfail + 1))
+      printf '  XFAIL %-34s (%s)\n' "$name" "$reason"
+    else
+      fail=$((fail + 1))
+      failures+=("$name")
+      printf '  XPASS %-34s now passes: remove it from XFAIL in scripts/check.sh\n' "$name"
+    fi
+  elif [ "$status" -eq 0 ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    failures+=("$name")
+    printf '  FAIL  %-34s exit %s, log: %s\n' "$name" "$status" "$log"
+    tail -n 15 "$log" | sed 's/^/        /'
+  fi
+}
+
+compile() { # <out> <flags> <sources...>
+  local out=$1 flags=$2
+  shift 2
+  # shellcheck disable=SC2086
+  $CC $BASE $flags -o "$out" "$@" -pthread
+}
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+start=$(date +%s)
+
+# 1. Unit tests in every configuration.
+tests=()
+for src in tests/test_*.c; do
+  [ "$src" = tests/test_soak.c ] && continue
+  tests+=("$(basename "$src" .c)")
+done
+
+for cfg in "${CONFIGS[@]}"; do
+  dir=$OUT/$cfg
+  mkdir -p "$dir"
+  echo "[$cfg] building ${#tests[@]} tests"
+  build_failed=0
+  for t in "${tests[@]}"; do
+    if ! compile "$dir/$t" "${CONFIG[$cfg]}" tests/$t.c src/memoman.c 2>"$dir/$t.build.log"; then
+      result "$cfg:$t:build" 1 "$dir/$t.build.log"
+      build_failed=1
+    fi
+  done
+  [ $build_failed -eq 0 ] || continue
+  printf '%s\n' "${tests[@]}" |
+    xargs -P "$JOBS" -I{} sh -c "timeout 300 '$dir/{}' >'$dir/{}.log' 2>&1; echo \$? >'$dir/{}.status'"
+  for t in "${tests[@]}"; do
+    result "$cfg:$t" "$(cat "$dir/$t.status")" "$dir/$t.log"
+  done
+done
+
+# 2. Framework self-tests: each must exit non-zero.
+mkdir -p "$OUT/selftest"
+echo "[selftest] framework must catch broken tests"
+for src in tests/selftest/*.c; do
+  t=$(basename "$src" .c)
+  log=$OUT/selftest/$t.log
+  if compile "$OUT/selftest/$t" "${CONFIG[O0]}" "$src" src/memoman.c >"$log" 2>&1; then
+    timeout 60 "$OUT/selftest/$t" >>"$log" 2>&1
+    status=$?
+    # Inverted: success means the framework failed to notice the problem.
+    if [ $status -ne 0 ] && [ $status -ne 124 ]; then result "selftest:$t" 0 "$log"; else result "selftest:$t" 1 "$log"; fi
+  else
+    result "selftest:$t:build" 1 "$log"
+  fi
+done
+
+# 3. Fuzzer.
+mkdir -p "$OUT/fuzz"
+for cfg in asan O2; do
+  echo "[fuzz:$cfg] ${FUZZ_SECONDS}s"
+  log=$OUT/fuzz/$cfg.log
+  if compile "$OUT/fuzz/fuzz_ops_$cfg" "${CONFIG[$cfg]}" tests/fuzz/fuzz_ops.c src/memoman.c >"$log" 2>&1; then
+    timeout $((FUZZ_SECONDS + 120)) "$OUT/fuzz/fuzz_ops_$cfg" "$FUZZ_SECONDS" >>"$log" 2>&1
+    result "fuzz:$cfg" $? "$log"
+    grep -h '^OK' "$log" | sed 's/^/  /'
+  else
+    result "fuzz:$cfg:build" 1 "$log"
+  fi
+done
+
+# 4. multi_heap under ThreadSanitizer: the reliable signal for the registry race.
+mkdir -p "$OUT/tsan_examples"
+echo "[tsan] multi_heap"
+log=$OUT/tsan_examples/multi_heap.log
+if compile "$OUT/tsan_examples/multi_heap" "${CONFIG[tsan]}" examples/multi_heap.c src/memoman.c >"$log" 2>&1; then
+  timeout 300 "$OUT/tsan_examples/multi_heap" >>"$log" 2>&1
+  status=$?
+  # multi_heap isolates each scenario in a child and always exits 0, so read its verdict.
+  if [ $status -eq 0 ] && ! tail -n 1 "$log" | grep -q '"all_ok": *true'; then status=1; fi
+  result "tsan:multi_heap" $status "$log"
+else
+  result "tsan:multi_heap:build" 1 "$log"
+fi
+
+# 5. Example workloads (exit non-zero on integrity or validation errors).
+echo "[examples] scripts/run_examples.sh"
+log=$OUT/examples.log
+OUT=$OUT/examples.jsonl scripts/run_examples.sh >"$log" 2>&1
+result "examples" $? "$log"
+
+echo
+printf 'check: %d passed, %d failed, %d expected failures (%ds)\n' \
+  "$pass" "$fail" "$xfail" $(($(date +%s) - start))
+if [ $fail -gt 0 ]; then
+  printf '  failed: %s\n' "${failures[@]}"
+  exit 1
+fi

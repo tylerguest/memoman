@@ -19,6 +19,7 @@ static int test_malloc_inst_basic() {
   ASSERT_GE(p_addr, buf_addr);
   ASSERT_LT(p_addr, buf_addr + sizeof(buffer));
 
+  ASSERT((mm_validate)(alloc));
   (mm_destroy)(alloc);
   return 1;
 }
@@ -46,6 +47,7 @@ static int test_realloc_inst_growth() {
   ASSERT_GE(p_addr, buf_addr);
   ASSERT_LT(p_addr, buf_addr + sizeof(buffer));
 
+  ASSERT((mm_validate)(alloc));
   (mm_destroy)(alloc);
   return 1;
 }
@@ -68,6 +70,7 @@ static int test_realloc_inst_oom() {
   /* Original pointer should still be valid */
   (mm_free)(alloc, p);
   
+  ASSERT((mm_validate)(alloc));
   (mm_destroy)(alloc);
   return 1;
 }
@@ -90,6 +93,7 @@ static int test_realloc_inst_inplace() {
   /* Should have coalesced and returned same pointer */
   ASSERT_EQ(p3, p1);
 
+  ASSERT((mm_validate)(alloc));
   (mm_destroy)(alloc);
   return 1;
 }

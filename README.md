@@ -35,6 +35,7 @@ It targets real-time and embedded workloads where predictability matters more th
 ```bash
 make run                    # build + run the unit tests
 make run DEBUG=1 TIMING=1   # full per-test output + per-test timing
+make check                  # pre-push gate: -O0/-O2/-O3 -flto, ASan+UBSan, TSan, fuzz, examples (~1.5 min)
 make debug                  # tests with debug symbols (no separate allocator mode)
 make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N for time mode)
 ```
@@ -42,7 +43,7 @@ make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N fo
 ## Benchmarks & Examples
 
 ```bash
-make benchmark && ./tests/bin/benchmark_suite   # throughput (bulk, random churn, binary tree)
+make bench && ./extras/bin/benchmark_suite      # throughput (bulk, random churn, binary tree)
 make wcet && ./extras/bin/wcet_benchmark        # per-operation latency (p50/p99/max)
 make extras && ./extras/bin/latency_histogram   # frame-loop latency histogram
 make examples                                   # all examples, built into examples/bin/
@@ -158,9 +159,11 @@ int mm_reset(tlsf_t alloc);
 │   └── memoman.h
 ├── tests/
 │   ├── test_*.c              # unit/regression tests (test_soak.c is the long-running soak harness)
-│   ├── benchmark_suite.c     # throughput benchmark
+│   ├── fuzz/fuzz_ops.c       # random-op fuzzer with payload patterns (replay: fuzz_ops 0 <seed>)
+│   ├── selftest/             # framework self-tests: must fail, proving broken tests are caught
 │   └── memoman_test_internal.h
 ├── extras/
+│   ├── benchmark_suite.c     # throughput benchmark
 │   ├── wcet_benchmark.c      # per-operation latency
 │   └── latency_histogram.c   # frame-loop latency histogram
 ├── examples/
@@ -168,7 +171,8 @@ int mm_reset(tlsf_t alloc);
 │   ├── ex_common.h           # timing, stats, heap-shape helpers for the examples
 │   └── realtime_loop.c, particle_demo.c                       # demos
 ├── scripts/
-│   └── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
+│   ├── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
+│   └── check.sh              # `make check` gate
 ├── dashboard/
 │   └── index.html            # results charts, published to GitHub Pages by the workflow
 ├── .github/workflows/

@@ -10,6 +10,7 @@ EXTRAS_DIR = extras
 EXTRAS_BIN_DIR = $(EXTRAS_DIR)/bin
 HIST_BIN = $(EXTRAS_BIN_DIR)/latency_histogram
 WCET_BIN = $(EXTRAS_BIN_DIR)/wcet_benchmark
+BENCH_BIN = $(EXTRAS_BIN_DIR)/benchmark_suite
 EXAMPLES_BIN_DIR = examples/bin
 # Baseline workloads (one JSON result line each); run them with scripts/run_examples.sh.
 BASELINE_EXAMPLES = multi_heap frame_loop mcu_queue doc_store
@@ -26,8 +27,8 @@ FLAGS_STAMP = $(BIN_DIR)/.cflags
 # -MMD covers each test's own headers (test_framework.h, memoman_test_internal.h).
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
-.PHONY: all clean debug benchmark run
-.PHONY: extras
+.PHONY: all clean debug benchmark run check
+.PHONY: extras bench
 .PHONY: wcet
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
 .PHONY: soak soak_debug
@@ -53,7 +54,11 @@ $(SOAK_BIN): $(TEST_DIR)/test_soak.c $(SRC) $(LIB_HEADERS) $(FLAGS_STAMP)
 -include $(wildcard $(BIN_DIR)/*.d)
 
 clean:
-	rm -rf $(BIN_DIR) $(EXTRAS_BIN_DIR) $(EXAMPLES_BIN_DIR)
+	rm -rf $(BIN_DIR) $(EXTRAS_BIN_DIR) $(EXAMPLES_BIN_DIR) build
+
+# Pre-push gate: all optimization levels, sanitizers, fuzzing, examples. See scripts/check.sh.
+check:
+	@scripts/check.sh
 
 debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
 debug: $(TEST_BINS)
@@ -63,7 +68,13 @@ benchmark: CFLAGS = $(BASE_FLAGS) -O3 -DNDEBUG
 benchmark: $(TEST_BINS)
 	@echo "Built with optimizations for benchmarking"
 
-extras: $(HIST_BIN) $(WCET_BIN)
+extras: $(HIST_BIN) $(WCET_BIN) $(BENCH_BIN)
+
+bench: $(BENCH_BIN)
+
+$(BENCH_BIN): $(EXTRAS_DIR)/benchmark_suite.c $(SRC) $(LIB_HEADERS)
+	@mkdir -p $(EXTRAS_BIN_DIR)
+	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(BENCH_BIN) $(EXTRAS_DIR)/benchmark_suite.c $(SRC)
 
 wcet: $(WCET_BIN)
 

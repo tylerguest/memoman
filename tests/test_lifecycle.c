@@ -21,9 +21,11 @@ static int test_stack_pool() {
   uintptr_t buf_addr = (uintptr_t)buffer;
   ASSERT_GE(p1_addr, buf_addr);
   ASSERT_LT(p1_addr, buf_addr + sizeof(buffer));
+  ASSERT((mm_validate)(alloc));
   
   /* 3. Free and Destroy */
   (mm_free)(alloc, p1);
+  ASSERT((mm_validate)(alloc));
   
   /* Stack buffer is automatically reclaimed, no leaks */
   (mm_destroy)(alloc);
@@ -60,6 +62,15 @@ static int test_multiple_pools() {
   uintptr_t mem2_addr = (uintptr_t)mem2;
   ASSERT_GE(p2_addr, mem2_addr);
   ASSERT_LT(p2_addr, mem2_addr + pool_size);
+  ASSERT((mm_validate)(a1));
+  ASSERT((mm_validate)(a2));
+
+  /* Freeing in one instance must not disturb the other. */
+  (mm_free)(a1, p1);
+  ASSERT((mm_validate)(a1));
+  ASSERT((mm_validate)(a2));
+  (mm_free)(a2, p2);
+  ASSERT((mm_validate)(a2));
   
   /* 3. Cleanup */
   (mm_destroy)(a1);
