@@ -55,7 +55,7 @@ static int test_ghost_pointer_safety() {
   void* p2 = mm_malloc(64);
 
   /* Fill p1 with pattern.
-  ** In Conte style, p1's user data overlapts with p2's prev_phy IF p1 was free.
+  ** In TLSF 3.1 layout, p1's user data overlaps with p2's prev_phys IF p1 was free.
   ** But p1 is used. So p2->prev_phys is technically "invalid" (it's p1's data).
   ** We want to ensure that writing to p1 doesn't corrupt p2's header flags. 
   **/

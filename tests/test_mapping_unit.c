@@ -19,8 +19,8 @@ static int ref_fls_sizet(size_t size) {
 #endif
 }
 
-/* Reference mapping (ported from Matthew Conte TLSF 3.1). */
-static void conte_mapping_insert(size_t size, int* fli, int* sli) {
+/* Reference TLSF 3.1 mapping, written independently of the allocator. */
+static void ref_mapping_insert(size_t size, int* fli, int* sli) {
   const size_t small_block_size = (size_t)1 << FL_INDEX_SHIFT;
   int fl, sl;
 
@@ -37,14 +37,14 @@ static void conte_mapping_insert(size_t size, int* fli, int* sli) {
   *sli = sl;
 }
 
-static void conte_mapping_search(size_t size, int* fli, int* sli) {
+static void ref_mapping_search(size_t size, int* fli, int* sli) {
   const size_t small_block_size = (size_t)1 << FL_INDEX_SHIFT;
   if (size >= small_block_size) {
     const int fl = ref_fls_sizet(size);
     const size_t round = ((size_t)1 << (fl - SL_INDEX_COUNT_LOG2)) - 1;
     if (size <= SIZE_MAX - round) size += round;
   }
-  conte_mapping_insert(size, fli, sli);
+  ref_mapping_insert(size, fli, sli);
 }
 
 static int check_mapping_insert(size_t size) {
@@ -52,7 +52,7 @@ static int check_mapping_insert(size_t size) {
   int exp_fl, exp_sl;
 
   mm_get_mapping_indices(size, &got_fl, &got_sl);
-  conte_mapping_insert(size, &exp_fl, &exp_sl);
+  ref_mapping_insert(size, &exp_fl, &exp_sl);
 
   if (got_fl != exp_fl || got_sl != exp_sl) {
     printf("    [FAIL] insert size %zu: got (%d,%d) expected (%d,%d)\n", size, got_fl, got_sl, exp_fl, exp_sl);
@@ -66,7 +66,7 @@ static int check_mapping_search(size_t size) {
   int exp_fl, exp_sl;
 
   mm_get_mapping_search_indices(size, &got_fl, &got_sl);
-  conte_mapping_search(size, &exp_fl, &exp_sl);
+  ref_mapping_search(size, &exp_fl, &exp_sl);
 
   if (got_fl != exp_fl || got_sl != exp_sl) {
     printf("    [FAIL] search size %zu: got (%d,%d) expected (%d,%d)\n", size, got_fl, got_sl, exp_fl, exp_sl);
@@ -95,7 +95,7 @@ static int test_large_blocks(void) {
 }
 
 static int test_automated_coverage(void) {
-  /* Sweep sizes deterministically and compare to Conte mapping. */
+  /* Sweep sizes deterministically and compare to the reference mapping. */
   for (size_t s = 0; s < 1024 * 1024; s += (s < 512 ? 1 : 64)) {
     if (!check_mapping_insert(s)) return 0;
     if (!check_mapping_search(s)) return 0;

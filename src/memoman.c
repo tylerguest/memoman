@@ -845,7 +845,7 @@ tlsf_t mm_init_in_place(void* mem, size_t bytes) {
 }
 
 void mm_destroy(tlsf_t alloc) {
-  /* No-op by design: caller owns all memory and core never calls OS APIs. */
+  /* Unregisters this allocator's pools from the global registry. Memory is caller-owned and never freed here. */
   mm_allocator_t* allocator = (mm_allocator_t*)alloc;
   if (!allocator) return;
   for (size_t i = 0; i < MM_MAX_POOLS; i++) {
@@ -972,7 +972,7 @@ pool_t mm_add_pool(tlsf_t tlsf, void* mem, size_t bytes) {
 
   /*
   ** 2. Create main free block.
-  ** Conte-style: the first block's prev-phys pointer lives immediately before
+  ** TLSF 3.1 layout: the first block's prev-phys pointer lives immediately before
   ** its size word, and falls outside the pool. We never dereference it because
   ** the first block is always marked prev-used.
   */
@@ -1084,7 +1084,7 @@ void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
   size_t combined = current_size + BLOCK_HEADER_OVERHEAD + block_size(next);
 
   /*
-  ** Conte single decision: if the request needs more than the current block
+  ** Single decision: if the request needs more than the current block
   ** and we cannot satisfy it from the adjacent free next block, move.
   ** The pool epilogue (size 0, marked used) naturally forces the move branch,
   ** so multi-pool safety is retained without explicit boundary checks.

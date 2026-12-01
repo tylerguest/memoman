@@ -7,7 +7,6 @@
 #include <sys/time.h>
 #include <sys/resource.h>
 #include <unistd.h>
-#include <dlfcn.h>
 #include "../src/memoman.h"
 
 #define ANSI_COLOR_RED     "\x1b[31m"
@@ -31,10 +30,6 @@ typedef struct {
     init_func init;
     destroy_func destroy;
 } allocator_vtable_t;
-
-/* Wrappers for System */
-void sys_init_stub(void) {}
-void sys_destroy_stub(void) {}
 
 /* Wrappers for Memoman */
 static tlsf_t bench_allocator = NULL;
@@ -193,54 +188,13 @@ void run_suite(const allocator_vtable_t* alloc) {
     printf("\n");
 }
 
-/* Helper to try loading jemalloc dynamically */
-int try_load_jemalloc(allocator_vtable_t* vtable) {
-    const char* libs[] = { "libjemalloc.so.2", "libjemalloc.so.1", "libjemalloc.so", NULL };
-    void* handle = NULL;
-    
-    for (int i = 0; libs[i]; i++) {
-        /* Clear errors */
-        dlerror();
-        handle = dlopen(libs[i], RTLD_LAZY | RTLD_LOCAL);
-        if (handle) {
-            vtable->name = "Jemalloc (Dynamic)";
-            /* Try standard names first, then je_ prefix */
-            vtable->malloc = (malloc_func)dlsym(handle, "malloc");
-            if (!vtable->malloc) vtable->malloc = (malloc_func)dlsym(handle, "je_malloc");
-            
-            vtable->free = (free_func)dlsym(handle, "free");
-            if (!vtable->free) vtable->free = (free_func)dlsym(handle, "je_free");
-            
-            vtable->init = sys_init_stub;
-            vtable->destroy = sys_destroy_stub;
-            
-            if (vtable->malloc && vtable->free) return 1;
-            dlclose(handle);
-        }
-    }
-    return 0;
-}
-
 int main(void) {
     printf("Starting Benchmark Suite...\n");
-    printf("System Allocator: glibc (default)\n\n");
+    printf("\n");
 
-    allocator_vtable_t system_alloc = { 
-        "System (malloc)", malloc, free, sys_init_stub, sys_destroy_stub 
-    };
-    
     allocator_vtable_t memoman_alloc = { 
         "Memoman", mm_malloc_wrapper, mm_free_wrapper, mm_init_wrapper, mm_destroy_wrapper 
     };
-    
-    run_suite(&system_alloc);
-    
-    allocator_vtable_t jemalloc_alloc = {0};
-    if (try_load_jemalloc(&jemalloc_alloc)) {
-        run_suite(&jemalloc_alloc);
-    } else {
-        printf("Jemalloc not found (checked standard library paths).\n\n");
-    }
     
     run_suite(&memoman_alloc);
     

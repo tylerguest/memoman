@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-static int test_demo_flow(void) {
+static int test_smoke_flow(void) {
   uint8_t pool1[128 * 1024] __attribute__((aligned(16)));
   uint8_t pool2[128 * 1024] __attribute__((aligned(16)));
 
@@ -44,8 +44,8 @@ static int test_demo_flow(void) {
 }
 
 int main(void) {
-  TEST_SUITE_BEGIN("demo");
-  RUN_TEST(test_demo_flow);
+  TEST_SUITE_BEGIN("smoke");
+  RUN_TEST(test_smoke_flow);
   TEST_SUITE_END();
   TEST_MAIN_END();
 }

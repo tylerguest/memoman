@@ -2,7 +2,7 @@
 
 # memoman
 
-`memoman` is a deterministic, pool-based allocator inspired by TLSF (Matthew Conte’s TLSF 3.1).
+`memoman` is a deterministic, pool-based allocator implementing TLSF 3.1 semantics.
 It targets real-time and embedded workloads where predictability matters more than peak throughput.
 
 ## Design Goals
@@ -15,7 +15,7 @@ It targets real-time and embedded workloads where predictability matters more th
 
 - TLSF-style two-level bitmaps and segregated free lists.
 - Multiple discontiguous pools via `mm_add_pool` (max 32 pools).
-- Conte-style gap handling in `mm_memalign`.
+- TLSF 3.1-style gap handling in `mm_memalign`.
 - Validation helpers: `mm_validate`, `mm_validate_pool`, `mm_check`, `mm_check_pool`.
 - Debug helpers: `mm_walk_pool`, `mm_block_size`, `mm_get_pool_for_ptr`.
 - Overhead helpers: `mm_size`, `mm_align_size`, `mm_block_size_min`, `mm_block_size_max`, `mm_pool_overhead`, `mm_alloc_overhead`.
@@ -30,22 +30,25 @@ It targets real-time and embedded workloads where predictability matters more th
   allocator instances, so creating/destroying allocators or adding/removing pools must be serialized by the caller.
 - TLSF pointer contract: non-NULL pointers passed to `mm_free()` and `mm_realloc()` must be live pointers returned by the same allocator. Invalid pointers, interior pointers, stale pointers, and double frees are undefined behavior.
 
-## Quick Build & Test
+## Build & Test
 
 ```bash
-make run                    # build + run all tests (summary output)
-make run DEBUG=1            # stream full per-test output
-make run TIMING=1           # show per-test timing
-make run DEBUG=1 TIMING=1   # full output + timing
-make benchmark              # optimized build (for benchmark suite)
-make extras                 # build extras (latency histogram demo)
-make wcet                   # build paper-style worst-case timing benchmark
-./extras/bin/latency_histogram
-./extras/bin/wcet_benchmark
+make run                    # build + run the unit tests
+make run DEBUG=1 TIMING=1   # full per-test output + per-test timing
+make debug                  # tests with debug symbols (no separate allocator mode)
+make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N for time mode)
 ```
 
-Additional soak/benchmark targets are documented in [COMMANDS.md](COMMANDS.md); benchmark methodology and results are in
-[BENCHMARKS.md](BENCHMARKS.md). Conte’s TLSF 3.1 is vendored under `examples/matt_conte` for side-by-side comparisons.
+## Benchmarks & Examples
+
+```bash
+make benchmark && ./tests/bin/benchmark_suite   # throughput (bulk, random churn, binary tree)
+make wcet && ./extras/bin/wcet_benchmark        # per-operation latency (p50/p99/max)
+make extras && ./extras/bin/latency_histogram   # frame-loop latency histogram
+make frame_loop realtime_loop particle_demo     # examples, built into examples/bin/
+```
+
+Pin benchmark runs to one CPU (`taskset -c N`) for stable numbers.
 
 ## Minimal Example
 
@@ -139,23 +142,16 @@ int mm_reset(tlsf_t alloc);
 .
 ├── Makefile
 ├── README.md
-├── COMMANDS.md               # make targets + soak environment variables
-├── BENCHMARKS.md             # methodology and results
 ├── src/
 │   ├── memoman.c
 │   └── memoman.h
 ├── tests/
 │   ├── test_*.c              # unit/regression tests (test_soak.c is the long-running soak harness)
-│   ├── benchmark_suite.c     # throughput vs glibc malloc
-│   ├── memoman_test_internal.h
-│   └── bin/                  # compiled test binaries
+│   ├── benchmark_suite.c     # throughput benchmark
+│   └── memoman_test_internal.h
 ├── extras/
-│   ├── wcet_benchmark.c      # per-operation latency, memoman vs Conte TLSF
-│   ├── latency_histogram.c   # frame-loop latency histogram
-│   └── bin/
-├── examples/
-│   ├── frame_loop.c, realtime_loop.c, particle_demo.c
-│   └── matt_conte/           # vendored Conte TLSF 3.1 (comparison only)
-└── benchmarks/
-    └── compare_glibc.sh      # pinned, alternating soak comparison
+│   ├── wcet_benchmark.c      # per-operation latency
+│   └── latency_histogram.c   # frame-loop latency histogram
+└── examples/
+    └── frame_loop.c, realtime_loop.c, particle_demo.c
 ```

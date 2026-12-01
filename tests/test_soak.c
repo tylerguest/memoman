@@ -9,23 +9,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__GLIBC__)
-#include <malloc.h>
-#endif
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sched.h>
 #include <time.h>
 #include <unistd.h>
-
-#if defined(MM_SOAK_HAVE_CONTE_TLSF)
-/* Optional: Matthew Conte TLSF (local checkout in ./matt_conte). */
-#define tlsf_t conte_tlsf_t
-#define pool_t conte_pool_t
-#include "tlsf.h"
-#undef tlsf_t
-#undef pool_t
-#endif
 
 typedef enum {
   OP_MALLOC = 0,
@@ -55,8 +43,6 @@ typedef struct {
   int has_pools;
 } soak_alloc_api_t;
 
-static const soak_alloc_api_t* g_override_api;
-
 static int mm_backend_init(void) { return 1; }
 static void mm_backend_reset(void) { TEST_RESET(); }
 static void mm_backend_destroy(void) {}
@@ -66,42 +52,6 @@ static void* mm_backend_realloc(void* ptr, size_t size) { return (mm_realloc)(sy
 static void* mm_backend_memalign(size_t a, size_t size) { return (mm_memalign)(sys_allocator, a, size); }
 static size_t mm_backend_block_size(void* ptr) { return (mm_block_size)(ptr); }
 static int mm_backend_validate(void) { return (mm_validate)(sys_allocator); }
-
-static int sys_backend_init(void) { return 1; }
-static void sys_backend_reset(void) {}
-static void sys_backend_destroy(void) {}
-static void* sys_backend_malloc(size_t size) { return malloc(size); }
-static void sys_backend_free(void* ptr) { free(ptr); }
-static void* sys_backend_realloc(void* ptr, size_t size) {
-  if (!ptr && size == 0) return NULL;
-  if (ptr && size == 0) {
-    free(ptr);
-    return NULL;
-  }
-  return realloc(ptr, size);
-}
-
-static void* sys_backend_memalign(size_t alignment, size_t size) {
-  if (size == 0) return NULL;
-  if (alignment < sizeof(void*)) alignment = sizeof(void*);
-  if ((alignment & (alignment - 1)) != 0) return NULL;
-
-  void* p = NULL;
-  if (posix_memalign(&p, alignment, size) != 0) return NULL;
-  return p;
-}
-
-static size_t sys_backend_block_size(void* ptr) {
-  if (!ptr) return 0;
-#if defined(__GLIBC__)
-  return malloc_usable_size(ptr);
-#else
-  (void)ptr;
-  return 0;
-#endif
-}
-
-static int sys_backend_validate(void) { return 1; }
 
 static const soak_alloc_api_t g_memoman_api = {
   .name = "memoman",
@@ -117,138 +67,8 @@ static const soak_alloc_api_t g_memoman_api = {
   .has_pools = 1,
 };
 
-static const soak_alloc_api_t g_malloc_api = {
-  .name = "malloc",
-  .init_fn = sys_backend_init,
-  .reset_fn = sys_backend_reset,
-  .destroy_fn = sys_backend_destroy,
-  .malloc_fn = sys_backend_malloc,
-  .free_fn = sys_backend_free,
-  .realloc_fn = sys_backend_realloc,
-  .memalign_fn = sys_backend_memalign,
-  .block_size_fn = sys_backend_block_size,
-  .validate_fn = sys_backend_validate,
-  .has_pools = 0,
-};
-
-#if defined(MM_SOAK_HAVE_CONTE_TLSF)
-static conte_tlsf_t conte_tlsf;
-static void* conte_pool;
-static size_t conte_pool_bytes;
-
-static int conte_backend_init(void) {
-  if (conte_tlsf) return 1;
-
-  conte_pool_bytes = (size_t)TEST_POOL_SIZE;
-  if (conte_pool_bytes < (tlsf_size() + tlsf_pool_overhead() + 4096u)) return 0;
-
-  /* Page-aligned simplifies mlock/prefault behavior and is safe for TLSF. */
-  void* p = NULL;
-  if (posix_memalign(&p, 4096, conte_pool_bytes) != 0) return 0;
-
-  conte_pool = p;
-  conte_tlsf = tlsf_create_with_pool(conte_pool, conte_pool_bytes);
-  if (!conte_tlsf) {
-    free(conte_pool);
-    conte_pool = NULL;
-    conte_pool_bytes = 0;
-    return 0;
-  }
-
-  return 1;
-}
-
-static void conte_backend_destroy(void) {
-  if (conte_tlsf) {
-    tlsf_destroy(conte_tlsf);
-    conte_tlsf = NULL;
-  }
-  if (conte_pool) {
-    free(conte_pool);
-    conte_pool = NULL;
-  }
-  conte_pool_bytes = 0;
-}
-
-static void conte_backend_reset(void) {
-  if (!conte_tlsf) {
-    (void)conte_backend_init();
-    return;
-  }
-
-  tlsf_destroy(conte_tlsf);
-  conte_tlsf = tlsf_create_with_pool(conte_pool, conte_pool_bytes);
-}
-
-static void* conte_backend_malloc(size_t size) {
-  if (!conte_tlsf && !conte_backend_init()) return NULL;
-  if (size == 0) return NULL;
-  return tlsf_malloc(conte_tlsf, size);
-}
-
-static void conte_backend_free(void* ptr) {
-  if (!ptr || !conte_tlsf) return;
-  tlsf_free(conte_tlsf, ptr);
-}
-
-static void* conte_backend_realloc(void* ptr, size_t size) {
-  if (!conte_tlsf && !conte_backend_init()) return NULL;
-  if (!ptr && size == 0) return NULL;
-  if (ptr && size == 0) {
-    tlsf_free(conte_tlsf, ptr);
-    return NULL;
-  }
-  return tlsf_realloc(conte_tlsf, ptr, size);
-}
-
-static void* conte_backend_memalign(size_t alignment, size_t size) {
-  if (!conte_tlsf && !conte_backend_init()) return NULL;
-  if (size == 0) return NULL;
-  if (alignment < sizeof(void*)) alignment = sizeof(void*);
-  if ((alignment & (alignment - 1)) != 0) return NULL;
-  return tlsf_memalign(conte_tlsf, alignment, size);
-}
-
-static size_t conte_backend_block_size(void* ptr) {
-  if (!ptr) return 0;
-  return tlsf_block_size(ptr);
-}
-
-static int conte_backend_validate(void) {
-  if (!conte_tlsf) return 0;
-  return tlsf_check(conte_tlsf) == 0;
-}
-
-static const soak_alloc_api_t g_conte_api = {
-  .name = "conte",
-  .init_fn = conte_backend_init,
-  .reset_fn = conte_backend_reset,
-  .destroy_fn = conte_backend_destroy,
-  .malloc_fn = conte_backend_malloc,
-  .free_fn = conte_backend_free,
-  .realloc_fn = conte_backend_realloc,
-  .memalign_fn = conte_backend_memalign,
-  .block_size_fn = conte_backend_block_size,
-  .validate_fn = conte_backend_validate,
-  .has_pools = 0,
-};
-#endif
-
-static const soak_alloc_api_t* soak_backend_by_name(const char* name) {
-  if (!name || !*name) return &g_memoman_api;
-  if (!strcmp(name, "memoman")) return &g_memoman_api;
-  if (!strcmp(name, "malloc")) return &g_malloc_api;
-#if defined(MM_SOAK_HAVE_CONTE_TLSF)
-  if (!strcmp(name, "conte")) return &g_conte_api;
-#endif
-  return &g_memoman_api;
-}
-
 static const soak_alloc_api_t* soak_backend(void) {
-  if (g_override_api) return g_override_api;
-  const char* env = getenv("MM_SOAK_BACKEND");
-  if (!env || !*env) return &g_memoman_api;
-  return soak_backend_by_name(env);
+  return &g_memoman_api;
 }
 
 static uint32_t xorshift32(uint32_t* state) {
@@ -449,23 +269,6 @@ static void soak_rt_try_locking(void) {
     if (verbose) printf("soak: rt prefault(pool) ok bytes=%zu page=%ld\n", (size_t)TEST_POOL_SIZE, page);
   }
 
-#if defined(MM_SOAK_HAVE_CONTE_TLSF)
-  if (conte_pool && conte_pool_bytes) {
-    if (mlock(conte_pool, conte_pool_bytes) != 0) {
-      if (verbose) printf("soak: rt mlock(conte_pool) failed errno=%d (%s)\n", errno, strerror(errno));
-    } else {
-      if (verbose) printf("soak: rt mlock(conte_pool) ok bytes=%zu\n", conte_pool_bytes);
-    }
-
-    long page = sysconf(_SC_PAGESIZE);
-    if (page < 1) page = 4096;
-    volatile uint8_t sink = 0;
-    const uint8_t* b = (const uint8_t*)conte_pool;
-    for (size_t off = 0; off < conte_pool_bytes; off += (size_t)page) sink ^= b[off];
-    (void)sink;
-    if (verbose) printf("soak: rt prefault(conte_pool) ok bytes=%zu page=%ld\n", conte_pool_bytes, page);
-  }
-#endif
 }
 
 static void soak_rt_try_process_tuning(void) {
@@ -1089,77 +892,7 @@ static int soak_random_time(uint32_t seed, unsigned seconds, size_t slots_n, uns
   return 1;
 }
 
-static void soak_print_time_summary(const soak_time_result_t* r) {
-  if (!r) return;
-  const double sec = r->elapsed_ns ? ((double)r->elapsed_ns / 1000000000.0) : 0.0;
-  const double ops_s = sec > 0.0 ? (double)r->steps / sec : 0.0;
-
-  printf(
-    "soak: summary backend=%s seconds=%u steps=%zu ops/s=%.0f max_us{m=%llu f=%llu r=%llu a=%llu} fails{m=%llu r=%llu a=%llu} validate=%llu\n",
-    r->backend ? r->backend : "?",
-    r->seconds,
-    r->steps,
-    ops_s,
-    (unsigned long long)(r->stats.malloc_s.max_ns / 1000ull),
-    (unsigned long long)(r->stats.free_s.max_ns / 1000ull),
-    (unsigned long long)(r->stats.realloc_s.max_ns / 1000ull),
-    (unsigned long long)(r->stats.memalign_s.max_ns / 1000ull),
-    (unsigned long long)r->stats.malloc_s.failed,
-    (unsigned long long)r->stats.realloc_s.failed,
-    (unsigned long long)r->stats.memalign_s.failed,
-    (unsigned long long)r->stats.validates
-  );
-}
-
-static void soak_print_time_compare(const soak_time_result_t* a, const soak_time_result_t* b) {
-  if (!a || !b) return;
-  double a_sec = a->elapsed_ns ? ((double)a->elapsed_ns / 1000000000.0) : 0.0;
-  double b_sec = b->elapsed_ns ? ((double)b->elapsed_ns / 1000000000.0) : 0.0;
-  double a_ops = a_sec > 0.0 ? (double)a->steps / a_sec : 0.0;
-  double b_ops = b_sec > 0.0 ? (double)b->steps / b_sec : 0.0;
-  double pct = (a_ops > 0.0) ? ((b_ops - a_ops) / a_ops) * 100.0 : 0.0;
-
-  printf(
-    "soak: compare %s vs %s ops/s %.0f vs %.0f (%.2f%%)\n",
-    a->backend ? a->backend : "?",
-    b->backend ? b->backend : "?",
-    a_ops,
-    b_ops,
-    pct
-  );
-}
-
-static int soak_run_backend_time(
-  const soak_alloc_api_t* api,
-  uint32_t seed0,
-  unsigned seconds,
-  size_t slots_n,
-  unsigned validate_shift,
-  soak_time_result_t* out_time
-) {
-  g_override_api = api;
-  ASSERT(api->init_fn ? api->init_fn() : 1);
-
-  if (soak_verbose()) {
-    printf("soak: run backend=%s\n", api->name);
-  }
-
-  ASSERT(api->validate_fn());
-  ASSERT(soak_pool_add_remove(seed0));
-  ASSERT(soak_memalign_torture(seed0 ^ 0xA5A5A5A5u));
-  ASSERT(soak_memalign_churn(seed0 ^ 0x5A5A5A5Au));
-
-  if (api->reset_fn) api->reset_fn();
-  soak_rt_try_locking();
-
-  int ok = soak_random_time(seed0, seconds, slots_n, validate_shift, out_time);
-  if (api->destroy_fn) api->destroy_fn();
-  g_override_api = NULL;
-  return ok;
-}
-
 static int test_soak(void) {
-  const char* env_backend = getenv("MM_SOAK_BACKEND");
   const char* env_seed0 = getenv("MM_SOAK_SEED");
   const char* env_seed_count = getenv("MM_SOAK_SEEDS");
   const char* env_steps = getenv("MM_SOAK_STEPS");
@@ -1173,8 +906,7 @@ static int test_soak(void) {
   unsigned validate_shift = 12;
   const int verbose = soak_verbose();
   const size_t progress_every = soak_progress_every();
-  const int want_compare = (env_backend && !strcmp(env_backend, "compare"));
-  const soak_alloc_api_t* api = want_compare ? NULL : soak_backend();
+  const soak_alloc_api_t* api = soak_backend();
 
   if (env_seed0 && *env_seed0) seed0 = (uint32_t)strtoul(env_seed0, NULL, 0);
   if (env_seed_count && *env_seed_count) seeds = (size_t)strtoull(env_seed_count, NULL, 0);
@@ -1190,45 +922,11 @@ static int test_soak(void) {
   clock_t t0 = clock();
   if (verbose) {
     const char* build = "default";
-    if (want_compare) {
-      printf("soak: build=%s backend=compare seed0=0x%08x seeds=%zu steps=%zu slots=%zu validate_shift=%u progress_every=%zu\n",
-        build, seed0, seeds, steps, slots_n, validate_shift, progress_every);
-    } else {
-      printf("soak: build=%s backend=%s seed0=0x%08x seeds=%zu steps=%zu slots=%zu validate_shift=%u progress_every=%zu\n",
-        build, api->name, seed0, seeds, steps, slots_n, validate_shift, progress_every);
-    }
+    printf("soak: build=%s backend=%s seed0=0x%08x seeds=%zu steps=%zu slots=%zu validate_shift=%u progress_every=%zu\n",
+      build, api->name, seed0, seeds, steps, slots_n, validate_shift, progress_every);
   }
 
   unsigned seconds = soak_seconds();
-  if (want_compare) {
-    if (!seconds) {
-      printf("soak: compare mode requires MM_SOAK_SECONDS (time mode)\n");
-      return 0;
-    }
-
-    soak_rt_try_process_tuning();
-
-    soak_time_result_t r0 = {0};
-    soak_time_result_t r1 = {0};
-
-#if defined(MM_SOAK_HAVE_CONTE_TLSF)
-    const soak_alloc_api_t* left = &g_memoman_api;
-    const soak_alloc_api_t* right = &g_conte_api;
-#else
-    const soak_alloc_api_t* left = &g_memoman_api;
-    const soak_alloc_api_t* right = &g_malloc_api;
-    printf("soak: compare note: built without Conte TLSF; comparing memoman vs malloc\n");
-#endif
-
-    if (!soak_run_backend_time(left, seed0, seconds, slots_n, validate_shift, &r0)) return 0;
-    if (!soak_run_backend_time(right, seed0, seconds, slots_n, validate_shift, &r1)) return 0;
-
-    soak_print_time_summary(&r0);
-    soak_print_time_summary(&r1);
-    soak_print_time_compare(&r0, &r1);
-    return 1;
-  }
-
   ASSERT(api->init_fn ? api->init_fn() : 1);
   ASSERT(api->validate_fn());
   ASSERT(soak_pool_add_remove(seed0));

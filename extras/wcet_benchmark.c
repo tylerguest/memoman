@@ -2,10 +2,6 @@
 
 #include "../src/memoman.h"
 
-#ifndef MM_WCET_HAVE_CONTE_TLSF
-#define MM_WCET_HAVE_CONTE_TLSF 0
-#endif
-
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,7 +76,6 @@ typedef struct bench_case_t {
 } bench_case_t;
 
 static uint8_t pool[WCET_POOL_BYTES] __attribute__((aligned(16)));
-static uint8_t conte_pool[WCET_POOL_BYTES] __attribute__((aligned(16)));
 static volatile uintptr_t sink;
 
 static void* memoman_create_with_pool(void* mem, size_t bytes) {
@@ -123,52 +118,6 @@ static const alloc_api_t memoman_api = {
   0,
 };
 
-#if MM_WCET_HAVE_CONTE_TLSF
-typedef void* conte_tlsf_t;
-#define tlsf_t conte_tlsf_t
-#include "../examples/matt_conte/tlsf.h"
-#undef tlsf_t
-
-static void* conte_create_with_pool_wrap(void* mem, size_t bytes) {
-  return tlsf_create_with_pool(mem, bytes);
-}
-
-static void conte_destroy_wrap(void* alloc) {
-  tlsf_destroy(alloc);
-}
-
-static void* conte_malloc_wrap(void* alloc, size_t bytes) {
-  return tlsf_malloc(alloc, bytes);
-}
-
-static void* conte_memalign_wrap(void* alloc, size_t align, size_t bytes) {
-  return tlsf_memalign(alloc, align, bytes);
-}
-
-static void* conte_realloc_wrap(void* alloc, void* ptr, size_t bytes) {
-  return tlsf_realloc(alloc, ptr, bytes);
-}
-
-static void conte_free_wrap(void* alloc, void* ptr) {
-  tlsf_free(alloc, ptr);
-}
-
-static int conte_validate_wrap(void* alloc) {
-  return tlsf_check(alloc) == 0;
-}
-
-static const alloc_api_t conte_api = {
-  "conte",
-  conte_create_with_pool_wrap,
-  conte_destroy_wrap,
-  conte_malloc_wrap,
-  conte_memalign_wrap,
-  conte_realloc_wrap,
-  conte_free_wrap,
-  conte_validate_wrap,
-  1,
-};
-#endif
 
 static uint64_t now_ns(void) {
   struct timespec ts;
@@ -747,11 +696,6 @@ static int run_backend(const alloc_api_t* api, void* backend_pool, const bench_c
   return 1;
 }
 
-static long pct_delta(uint64_t value, uint64_t baseline) {
-  if (baseline == 0u) return 0;
-  int64_t diff = (int64_t)value - (int64_t)baseline;
-  return (long)((diff * 100) / (int64_t)baseline);
-}
 
 static void print_single_backend_results(const bench_case_t* benches, const bench_result_t* results, size_t count) {
   printf("%-26s %10s %10s %10s %10s %10s %10s %10s\n",
@@ -770,32 +714,6 @@ static void print_single_backend_results(const bench_case_t* benches, const benc
   }
 }
 
-#if MM_WCET_HAVE_CONTE_TLSF
-static void print_comparison_results(const char* title, const bench_case_t* benches, const bench_result_t* memoman, const bench_result_t* conte, size_t count) {
-  printf("%s\n", title);
-  printf("%-26s %9s %9s %9s %9s %9s %9s %8s %8s\n",
-    "operation", "mm_p50", "ct_p50", "mm_p99", "ct_p99", "mm_best", "ct_best", "p50%", "p99%");
-  for (size_t i = 0; i < count; i++) {
-    const bench_stats_t* m = &memoman[i].stats;
-    const bench_stats_t* c = &conte[i].stats;
-    printf("%-26s %9llu %9llu %9llu %9llu %9llu %9llu %+7ld%% %+7ld%%\n",
-      benches[i].name,
-      (unsigned long long)m->p50,
-      (unsigned long long)c->p50,
-      (unsigned long long)m->p99,
-      (unsigned long long)c->p99,
-      (unsigned long long)m->best_p50,
-      (unsigned long long)c->best_p50,
-      pct_delta(m->p50, c->p50),
-      pct_delta(m->p99, c->p99));
-  }
-
-  printf("\nDetailed memoman timings\n");
-  print_single_backend_results(benches, memoman, count);
-  printf("\nDetailed Conte timings\n");
-  print_single_backend_results(benches, conte, count);
-}
-#endif
 
 int main(void) {
   static const bench_case_t core_benches[] = {
@@ -829,15 +747,6 @@ int main(void) {
   bench_result_t* memoman_core = (bench_result_t*)calloc(core_count, sizeof(bench_result_t));
   bench_result_t* memoman_attribution = (bench_result_t*)calloc(attribution_count, sizeof(bench_result_t));
   bench_result_t* memoman_batched = (bench_result_t*)calloc(batched_count, sizeof(bench_result_t));
-#if MM_WCET_HAVE_CONTE_TLSF
-  bench_result_t* conte_core = (bench_result_t*)calloc(core_count, sizeof(bench_result_t));
-  bench_result_t* conte_attribution = (bench_result_t*)calloc(attribution_count, sizeof(bench_result_t));
-  bench_result_t* conte_batched = (bench_result_t*)calloc(batched_count, sizeof(bench_result_t));
-#else
-  bench_result_t* conte_core = NULL;
-  bench_result_t* conte_attribution = NULL;
-  bench_result_t* conte_batched = NULL;
-#endif
   bench_stats_t timer_stats = {0};
 
   if (!samples) {
@@ -845,16 +754,12 @@ int main(void) {
     return 1;
   }
 
-  if (!memoman_core || !memoman_attribution || !memoman_batched ||
-      (MM_WCET_HAVE_CONTE_TLSF && (!conte_core || !conte_attribution || !conte_batched))) {
+  if (!memoman_core || !memoman_attribution || !memoman_batched) {
     fprintf(stderr, "failed to allocate result buffers\n");
     free(samples);
     free(memoman_core);
     free(memoman_attribution);
     free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
     return 1;
   }
 
@@ -864,20 +769,12 @@ int main(void) {
     free(memoman_core);
     free(memoman_attribution);
     free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
     return 1;
   }
 
   printf("memoman WCET-style benchmark\n");
   printf("pool=%u bytes samples=%u warmup=%u rounds=%u batch=%u", WCET_POOL_BYTES, WCET_SAMPLES, WCET_WARMUP, WCET_ROUNDS, WCET_BATCH);
-#if MM_WCET_HAVE_CONTE_TLSF
-  printf(" backends=memoman,conte\n\n");
-#else
-  printf(" backends=memoman\n");
-  printf("Conte TLSF not enabled; build with local examples/matt_conte/tlsf.c to compare.\n\n");
-#endif
+  printf("\n\n");
   printf("timer_overhead_p50=%llu timer_overhead_p99=%llu\n",
     (unsigned long long)timer_stats.p50,
     (unsigned long long)timer_stats.p99);
@@ -888,9 +785,6 @@ int main(void) {
     free(memoman_core);
     free(memoman_attribution);
     free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
     return 1;
   }
 
@@ -899,9 +793,6 @@ int main(void) {
     free(memoman_core);
     free(memoman_attribution);
     free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
     return 1;
   }
 
@@ -910,66 +801,19 @@ int main(void) {
     free(memoman_core);
     free(memoman_attribution);
     free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
     return 1;
   }
 
-#if MM_WCET_HAVE_CONTE_TLSF
-  if (!run_backend(&conte_api, conte_pool, core_benches, core_count, samples, conte_core)) {
-    free(samples);
-    free(memoman_core);
-    free(memoman_attribution);
-    free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
-    return 1;
-  }
-
-  if (!run_backend(&conte_api, conte_pool, attribution_benches, attribution_count, samples, conte_attribution)) {
-    free(samples);
-    free(memoman_core);
-    free(memoman_attribution);
-    free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
-    return 1;
-  }
-
-  if (!run_backend(&conte_api, conte_pool, batched_benches, batched_count, samples, conte_batched)) {
-    free(samples);
-    free(memoman_core);
-    free(memoman_attribution);
-    free(memoman_batched);
-    free(conte_core);
-    free(conte_attribution);
-    free(conte_batched);
-    return 1;
-  }
-
-  print_comparison_results("Core comparison", core_benches, memoman_core, conte_core, core_count);
-  printf("\n");
-  print_comparison_results("Realloc attribution", attribution_benches, memoman_attribution, conte_attribution, attribution_count);
-  printf("\n");
-  print_comparison_results("Batched timing", batched_benches, memoman_batched, conte_batched, batched_count);
-#else
-  printf("Core comparison\n");
+  printf("Core\n");
   print_single_backend_results(core_benches, memoman_core, core_count);
   printf("\nRealloc attribution\n");
   print_single_backend_results(attribution_benches, memoman_attribution, attribution_count);
   printf("\nBatched timing\n");
   print_single_backend_results(batched_benches, memoman_batched, batched_count);
-#endif
 
   free(samples);
   free(memoman_core);
   free(memoman_attribution);
   free(memoman_batched);
-  free(conte_core);
-  free(conte_attribution);
-  free(conte_batched);
   return (int)(sink & 0u);
 }

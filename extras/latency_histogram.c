@@ -3,10 +3,6 @@
 
 #include "../src/memoman.h"
 
-#ifndef MM_HIST_HAVE_CONTE_TLSF
-#define MM_HIST_HAVE_CONTE_TLSF 0
-#endif
-
 #include <errno.h>
 #include <inttypes.h>
 #include <sched.h>
@@ -89,61 +85,6 @@ static uint64_t now_ns(void) {
 #endif
   return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
-
-#if MM_HIST_HAVE_CONTE_TLSF
-typedef void* conte_tlsf_t;
-#define tlsf_t conte_tlsf_t
-#include "../examples/matt_conte/tlsf.h"
-#undef tlsf_t
-
-static conte_tlsf_t conte_create_with_pool(void* mem, size_t bytes) {
-  return tlsf_create_with_pool(mem, bytes);
-}
-
-static void conte_destroy(conte_tlsf_t tlsf) {
-  tlsf_destroy(tlsf);
-}
-
-static void* conte_malloc(conte_tlsf_t tlsf, size_t bytes) {
-  return tlsf_malloc(tlsf, bytes);
-}
-
-static void conte_free(conte_tlsf_t tlsf, void* ptr) {
-  tlsf_free(tlsf, ptr);
-}
-
-static int conte_check(conte_tlsf_t tlsf) {
-  return tlsf_check(tlsf);
-}
-#else
-typedef void* conte_tlsf_t;
-
-static conte_tlsf_t conte_create_with_pool(void* mem, size_t bytes) {
-  (void)mem;
-  (void)bytes;
-  return NULL;
-}
-
-static void conte_destroy(conte_tlsf_t tlsf) {
-  (void)tlsf;
-}
-
-static void* conte_malloc(conte_tlsf_t tlsf, size_t bytes) {
-  (void)tlsf;
-  (void)bytes;
-  return NULL;
-}
-
-static void conte_free(conte_tlsf_t tlsf, void* ptr) {
-  (void)tlsf;
-  (void)ptr;
-}
-
-static int conte_check(conte_tlsf_t tlsf) {
-  (void)tlsf;
-  return 0;
-}
-#endif
 
 static uint32_t lcg_next(uint32_t* state) {
   *state = (*state * 1664525u) + 1013904223u;
@@ -334,9 +275,7 @@ static size_t align_up(size_t value, size_t align) {
 
 int main(void) {
   static uint8_t pool[MM_HIST_POOL_BYTES] __attribute__((aligned(16)));
-  static uint8_t conte_pool[MM_HIST_POOL_BYTES] __attribute__((aligned(16)));
   static void* live_ptrs[MM_HIST_MAX_LIVE];
-  static void* live_conte_ptrs[MM_HIST_MAX_LIVE];
 
   static const size_t sizes[] = {
     8u, 16u, 24u, 32u, 48u, 64u, 96u, 128u, 160u, 192u, 224u, 256u, 320u, 384u, 448u, 512u
@@ -350,19 +289,13 @@ int main(void) {
   size_t keep_min = parse_samples(getenv("MM_HIST_KEEP_MIN"), MM_HIST_KEEP_MIN);
   size_t keep_max = parse_samples(getenv("MM_HIST_KEEP_MAX"), MM_HIST_KEEP_MAX);
   size_t live_count = 0;
-  size_t conte_live_count = 0;
   size_t failures = 0;
-  size_t conte_failures = 0;
   uint32_t size_rng = 0x12345678u;
   uint32_t pick_rng = 0x87654321u;
   hist_t alloc_hist;
   hist_t free_hist;
   hist_t alloc_prev;
   hist_t free_prev;
-  hist_t conte_alloc_hist;
-  hist_t conte_free_hist;
-  hist_t conte_alloc_prev;
-  hist_t conte_free_prev;
 
   setvbuf(stdout, NULL, _IONBF, 0);
   apply_rt(parse_samples(getenv("MM_HIST_RT"), MM_HIST_RT),
@@ -375,20 +308,10 @@ int main(void) {
     return 1;
   }
 
-  conte_tlsf_t conte = conte_create_with_pool(conte_pool, sizeof(conte_pool));
-  if (!conte) {
-    printf("tlsf_create_with_pool failed\n");
-    return 1;
-  }
-
   hist_init(&alloc_hist);
   hist_init(&free_hist);
   hist_init(&alloc_prev);
   hist_init(&free_prev);
-  hist_init(&conte_alloc_hist);
-  hist_init(&conte_free_hist);
-  hist_init(&conte_alloc_prev);
-  hist_init(&conte_free_prev);
 
   uint64_t next_report = now_ns() + (uint64_t)report_ms * 1000000u;
 
@@ -419,18 +342,6 @@ int main(void) {
         hist_record(&free_hist, end - start);
       }
 
-      if (conte_live_count == MM_HIST_MAX_LIVE) {
-        size_t pick = (size_t)(lcg_next(&pick_rng) % conte_live_count);
-        void* ptr = live_conte_ptrs[pick];
-        live_conte_ptrs[pick] = live_conte_ptrs[conte_live_count - 1u];
-        conte_live_count -= 1u;
-
-        uint64_t start = now_ns();
-        conte_free(conte, ptr);
-        uint64_t end = now_ns();
-        hist_record(&conte_free_hist, end - start);
-      }
-
       size_t size = sizes[lcg_next(&size_rng) % (sizeof(sizes) / sizeof(sizes[0]))];
       size_t alloc_size = align_up(size, sizeof(size_t));
       if (alloc_size > frame_budget) {
@@ -449,18 +360,6 @@ int main(void) {
         live_count += 1u;
       }
 
-      start = now_ns();
-      void* conte_ptr = conte_malloc(conte, size);
-      end = now_ns();
-      hist_record(&conte_alloc_hist, end - start);
-
-      if (!conte_ptr) {
-        conte_failures += 1u;
-      } else {
-        live_conte_ptrs[conte_live_count] = conte_ptr;
-        conte_live_count += 1u;
-      }
-
       frame_budget -= alloc_size;
     }
 
@@ -476,37 +375,20 @@ int main(void) {
       hist_record(&free_hist, end - start);
     }
 
-    while (conte_live_count > keep) {
-      size_t pick = (size_t)(lcg_next(&pick_rng) % conte_live_count);
-      void* ptr = live_conte_ptrs[pick];
-      live_conte_ptrs[pick] = live_conte_ptrs[conte_live_count - 1u];
-      conte_live_count -= 1u;
-
-      uint64_t start = now_ns();
-      conte_free(conte, ptr);
-      uint64_t end = now_ns();
-      hist_record(&conte_free_hist, end - start);
-    }
-
     frame += 1u;
     uint64_t now = now_ns();
     if (now >= next_report) {
       clear_screen();
-      printf("memoman vs conte latency histogram (frame loop)\n");
+      printf("memoman latency histogram (frame loop)\n");
       printf("pool=%u bytes samples=%zu frames=%zu max_live=%u report=%zums\n",
         (unsigned)sizeof(pool), samples, frame, (unsigned)MM_HIST_MAX_LIVE, report_ms);
       printf("frame_bytes=%zu burst=%zu..%zu keep=%zu..%zu\n", frame_bytes, burst_min, burst_max, keep_min, keep_max);
       print_progress("memoman ", samples, i, live_count, failures);
       hist_print_delta("memoman mm_malloc", &alloc_hist, &alloc_prev);
       hist_print_delta("memoman mm_free", &free_hist, &free_prev);
-      print_progress("conte   ", samples, i, conte_live_count, conte_failures);
-      hist_print_delta("conte tlsf_malloc", &conte_alloc_hist, &conte_alloc_prev);
-      hist_print_delta("conte tlsf_free", &conte_free_hist, &conte_free_prev);
 
       hist_copy(&alloc_prev, &alloc_hist);
       hist_copy(&free_prev, &free_hist);
-      hist_copy(&conte_alloc_prev, &conte_alloc_hist);
-      hist_copy(&conte_free_prev, &conte_free_hist);
       next_report = now + (uint64_t)report_ms * 1000000u;
     }
 
@@ -520,26 +402,15 @@ int main(void) {
     hist_record(&free_hist, end - start);
   }
 
-  while (conte_live_count > 0u) {
-    conte_live_count -= 1u;
-    uint64_t start = now_ns();
-    conte_free(conte, live_conte_ptrs[conte_live_count]);
-    uint64_t end = now_ns();
-    hist_record(&conte_free_hist, end - start);
-  }
-
   clear_screen();
-  printf("memoman vs conte latency histogram (mixed sizes)\n");
+  printf("memoman latency histogram (mixed sizes)\n");
   printf("pool=%u bytes samples=%zu max_live=%u report=%zums\n", (unsigned)sizeof(pool), samples, (unsigned)MM_HIST_MAX_LIVE, report_ms);
   print_progress("memoman ", samples, samples, 0u, failures);
   hist_print("memoman mm_malloc", &alloc_hist);
   hist_print("memoman mm_free", &free_hist);
-  print_progress("conte   ", samples, samples, 0u, conte_failures);
-  hist_print("conte tlsf_malloc", &conte_alloc_hist);
-  hist_print("conte tlsf_free", &conte_free_hist);
 
-  if (failures > 0u || conte_failures > 0u) {
-    printf("\nalloc failures: memoman=%zu conte=%zu\n", failures, conte_failures);
+  if (failures > 0u) {
+    printf("\nalloc failures: memoman=%zu\n", failures);
   }
 
   if (!mm_validate(mm)) {
@@ -547,12 +418,6 @@ int main(void) {
     return 1;
   }
 
-  if (conte_check(conte) != 0) {
-    printf("tlsf_check failed\n");
-    return 1;
-  }
-
   mm_destroy(mm);
-  conte_destroy(conte);
   return 0;
 }
