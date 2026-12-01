@@ -26,6 +26,8 @@ It targets real-time and embedded workloads where predictability matters more th
 - `mm_add_pool()` requires `mem` and `bytes` aligned to `sizeof(size_t)`; misaligned pools are rejected.
 - Pools must be large enough for allocator overhead and at least one minimum block.
 - `mm_destroy()` unregisters the allocator's pools from internal tracking but does not free memory; the caller owns all memory and must release it. Call `mm_destroy` before reclaiming a pool's storage so internal bookkeeping never references freed memory.
+- Not thread-safe. There is no internal locking, and pool tracking uses a process-wide registry shared by all
+  allocator instances, so creating/destroying allocators or adding/removing pools must be serialized by the caller.
 - TLSF pointer contract: non-NULL pointers passed to `mm_free()` and `mm_realloc()` must be live pointers returned by the same allocator. Invalid pointers, interior pointers, stale pointers, and double frees are undefined behavior.
 
 ## Quick Build & Test
@@ -42,8 +44,8 @@ make wcet                   # build paper-style worst-case timing benchmark
 ./extras/bin/wcet_benchmark
 ```
 
-Additional soak/benchmark targets are available (see `Makefile`). Some compare targets require a local checkout of
-Conte’s TLSF under `examples/matt_conte`.
+Additional soak/benchmark targets are documented in [COMMANDS.md](COMMANDS.md); benchmark methodology and results are in
+[BENCHMARKS.md](BENCHMARKS.md). Conte’s TLSF 3.1 is vendored under `examples/matt_conte` for side-by-side comparisons.
 
 ## Minimal Example
 
@@ -64,7 +66,7 @@ int main(void) {
   mm_free(mm, p);
 
   if (!mm_validate(mm)) return 1;
-  mm_destroy(mm); /* no-op by design */
+  mm_destroy(mm); /* unregisters pools; memory stays caller-owned */
   return 0;
 }
 ```
@@ -137,11 +139,23 @@ int mm_reset(tlsf_t alloc);
 .
 ├── Makefile
 ├── README.md
+├── COMMANDS.md               # make targets + soak environment variables
+├── BENCHMARKS.md             # methodology and results
 ├── src/
 │   ├── memoman.c
 │   └── memoman.h
-└── tests/
-    ├── test_*.c              # unit tests
-    ├── memoman_test_internal.h
-    └── bin/                  # compiled test binaries
+├── tests/
+│   ├── test_*.c              # unit/regression tests (test_soak.c is the long-running soak harness)
+│   ├── benchmark_suite.c     # throughput vs glibc malloc
+│   ├── memoman_test_internal.h
+│   └── bin/                  # compiled test binaries
+├── extras/
+│   ├── wcet_benchmark.c      # per-operation latency, memoman vs Conte TLSF
+│   ├── latency_histogram.c   # frame-loop latency histogram
+│   └── bin/
+├── examples/
+│   ├── frame_loop.c, realtime_loop.c, particle_demo.c
+│   └── matt_conte/           # vendored Conte TLSF 3.1 (comparison only)
+└── benchmarks/
+    └── compare_glibc.sh      # pinned, alternating soak comparison
 ```

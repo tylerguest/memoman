@@ -19,13 +19,13 @@ This repo uses `make` targets plus a few environment variables (mostly for the s
 - `make benchmark`  
   Builds tests with `-O3 -DNDEBUG` (optimized, for benchmarking).
 
-## Demo
+## Examples
 
-- `make demo`  
-  Builds `./demo` from `demo.c` + `src/memoman.c`.
+Each target builds into `examples/bin/`.
 
-- `./demo`  
-  Runs a small smoke demo (pools + memalign + realloc).
+- `make frame_loop` → `./examples/bin/frame_loop`
+- `make realtime_loop` → `./examples/bin/realtime_loop`
+- `make particle_demo` → `./examples/bin/particle_demo`
 
 ## Extras
 
@@ -79,7 +79,7 @@ Runs the exact same workload against the system allocator (`malloc/free/realloc/
 
 ### Compare against Matthew Conte TLSF (optional)
 
-If you have a local checkout of Matthew Conte’s TLSF under `./examples/matt_conte` (gitignored), you can build an alternate soak binary that adds `MM_SOAK_BACKEND=conte`:
+Matthew Conte’s TLSF 3.1 is vendored under `./examples/matt_conte`, so you can build an alternate soak binary that adds `MM_SOAK_BACKEND=conte`:
 
 - `make soak_conte_30`
 - `make soak_conte_rt_30`

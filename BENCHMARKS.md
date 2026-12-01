@@ -68,7 +68,7 @@ taskset -c 5 ./tests/bin/benchmark_suite   # repeat N times; results below are m
     difference can be checked against run-to-run noise.
 
 ```sh
-ROUNDS=5 SECONDS=30 CPU=5 ./benchmarks/compare_glibc.sh
+ROUNDS=5 SOAK_SECONDS=30 CPU=5 ./benchmarks/compare_glibc.sh
 ```
 
 ## Results
@@ -94,11 +94,13 @@ as parity.
 ### Throughput (benchmark_suite, 5 pinned runs)
 
 Median ops/s over 5 runs pinned to one CPU (`taskset -c 5`), single-threaded.
+Random-churn row re-measured 2026-12-01 (same machine, GCC 15.2.0, GLIBC 2.43);
+the earlier table had a transcription error in its range.
 
 | Workload | memoman | glibc malloc | memoman vs glibc |
 | --- | ---: | ---: | ---: |
-| Random churn (1M, 1..4096 B) | 20,969,109 | 17,381,969 | +20.6% |
-| — range across runs | 206,727–21,254,416 | 17,033,122–17,602,270 | gap ≫ noise |
+| Random churn (1M, 1..4096 B) | 22,558,147 | 17,434,641 | +29.4% |
+| — range across runs | 22,377,856–22,743,340 | 16,823,177–17,672,207 | gap ≫ noise |
 
 Bulk alloc/free and binary-tree workloads from the same suite:
 
