@@ -159,7 +159,7 @@ size/overflow guards and `mm_validate`'s corruption checks, the same places bugs
 - [ ] **11. CI**: none. The 32-bit configuration is never built. Run ASan/UBSan and a short soak automatically.
   The repo has a GitHub remote, but CI only runs on push, so the gate before pushing is a local
   `make check`: unit tests at `-O0`/`-O2`/`-O3 -flto`, ASan+UBSan, a short fuzz run and the example
-  workloads. `.github/workflows/examples.yml` already runs the unit tests and example workloads on every
+  workloads, plus a ThreadSanitizer build. `.github/workflows/examples.yml` already runs the unit tests and example workloads on every
   push and publishes the results dashboard (`dashboard/index.html` on GitHub Pages); switch it to
   `make check` once that target exists.
   `make run` normally builds tests unoptimized. Also run them at `-O2` and `-O3 -flto` (all pass today,
@@ -286,6 +286,11 @@ measure timing only after the hot paths stop changing. Every step follows the te
      multi_heap `drop_arena` crash (SIGSEGV), `recreate` hang, 2/4/8 threads fail `mm_validate` +
      `mm_validate_pool` (payloads intact); mcu_queue control struct 12.3% of a 64 KiB arena; doc_store
      realloc in place only 13.6% (frame_loop 99.8%). No integrity errors in any workload.
+   - **First CI run (`6fd9230`, GitHub runner, AMD EPYC, GCC 13.3):** every deterministic metric (control %,
+     usable %, failure counts, heap shapes, realloc in-place %) is byte-identical to the local baseline
+     (Ryzen, GCC 15.2), so changes in them are real. p50/p99 latency agrees within ~10 ns; p999/max are noisy.
+     multi_heap `drop_arena`/`recreate` fail deterministically, but the thread race is intermittent (CI:
+     only 4 threads failed; local: 2/4/8 failed). Thread scaling plateaus at ~2 effective cores on the runner.
    - Follow-up: doc_store's `memalign_waste_pct` is always 0 (sizes are multiples of 64 and the alignment gap
      goes back to the free list). Replace it with gap fragments created per `mm_memalign` and pool bytes
      consumed per aligned byte requested, before step 4 changes alignment (#5).
@@ -293,7 +298,16 @@ measure timing only after the hot paths stop changing. Every step follows the te
    is reported in the result line, never silently skipped.
 1. **Safety net.** Test hygiene (#32: remove the fake test and dead code, add `mm_validate` to the 17 files
    missing it), shared internal header (#16), fuzz harness moved from scratch into `tests/` (#18), local
-   `make check` gate (#11), doc_store metric fix (step 0 follow-up). (#31 done.)
+   `make check` gate (#11), doc_store metric fix (step 0 follow-up). (#31 done.) Plus, from the dashboard:
+   - **ThreadSanitizer** build of `multi_heap` and the unit tests in `make check` and CI. The thread race is
+     timing-dependent, so a green threads row proves nothing; TSan flags the shared registry every run and
+     is the real pass/fail signal for #3.
+   - **Missing metrics** so every planned fix shows up on the dashboard: `%` of `mm_malloc` results 16-byte
+     aligned (#5, ~50% today), and a footprint line (control-structure bytes, code size, `mm_validate`
+     stack bytes from `-fstack-usage`) for #13, #17, #20.
+   - **Deterministic-metric check:** CI compares the exact metrics with the previous run on the branch and
+     flags any change, so an unexplained change can't slip by. Timing is shown, not checked.
+   - Bump `actions/checkout` / `actions/upload-artifact` off the deprecated Node 20 runtime.
    *Tests:* the current suite must pass unchanged after moving internals to the shared header (#31 makes
    sure it is actually rebuilt). Any test that fails once `mm_validate` is added
    is a real bug: record it here before fixing.
