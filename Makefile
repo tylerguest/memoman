@@ -2,6 +2,8 @@ CC = gcc
 BASE_FLAGS = -Wall -Wextra -std=c99 -Isrc
 CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
 SRC = src/memoman.c
+# Every binary links memoman.c, so any library header change must rebuild everything.
+LIB_HEADERS = $(wildcard src/*.h)
 TEST_DIR = tests
 BIN_DIR = tests/bin
 EXTRAS_DIR = extras
@@ -17,6 +19,11 @@ PARTICLE_DEMO_BIN = $(EXAMPLES_BIN_DIR)/particle_demo
 TEST_SRCS = $(filter-out $(TEST_DIR)/test_soak.c,$(wildcard $(TEST_DIR)/*.c))
 TEST_BINS = $(patsubst $(TEST_DIR)/%.c, $(BIN_DIR)/%, $(TEST_SRCS))
 SOAK_BIN = $(BIN_DIR)/test_soak
+# Records the compiler + flags the test binaries were built with; rewritten only when they change,
+# so switching between run/debug/benchmark/soak flavours forces a rebuild.
+FLAGS_STAMP = $(BIN_DIR)/.cflags
+# -MMD covers each test's own headers (test_framework.h, memoman_test_internal.h).
+DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
 .PHONY: all clean debug benchmark run
 .PHONY: extras
@@ -27,74 +34,80 @@ SOAK_BIN = $(BIN_DIR)/test_soak
 .PHONY: soak soak_debug
 .PHONY: soak_30
 .PHONY: soak_rt_30
+.PHONY: FORCE
 
 all: $(TEST_BINS)
 	@echo "Built with debug output enabled"
 
-$(BIN_DIR)/%: $(TEST_DIR)/%.c $(SRC)
+$(FLAGS_STAMP): FORCE
 	@mkdir -p $(BIN_DIR)
-	$(CC) $(CFLAGS) -o $@ $(SRC) $<
+	@echo '$(CC) $(CFLAGS)' | cmp -s - $@ || echo '$(CC) $(CFLAGS)' > $@
 
-$(SOAK_BIN): $(TEST_DIR)/test_soak.c $(SRC)
-	@mkdir -p $(BIN_DIR)
-	$(CC) $(CFLAGS) -o $@ $(SRC) $<
+FORCE:
+
+$(BIN_DIR)/%: $(TEST_DIR)/%.c $(SRC) $(LIB_HEADERS) $(FLAGS_STAMP)
+	$(CC) $(CFLAGS) $(DEP_FLAGS) -o $@ $(SRC) $<
+
+$(SOAK_BIN): $(TEST_DIR)/test_soak.c $(SRC) $(LIB_HEADERS) $(FLAGS_STAMP)
+	$(CC) $(CFLAGS) $(DEP_FLAGS) -o $@ $(SRC) $<
+
+-include $(wildcard $(BIN_DIR)/*.d)
 
 clean:
-	rm -f $(BIN_DIR)/*
-	rmdir $(BIN_DIR) 2>/dev/null || true
+	rm -rf $(BIN_DIR) $(EXTRAS_BIN_DIR) $(EXAMPLES_BIN_DIR)
 
 debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
-debug: clean $(TEST_BINS)
+debug: $(TEST_BINS)
 	@echo "Built with debug symbols"
 
 benchmark: CFLAGS = $(BASE_FLAGS) -O3 -DNDEBUG
-benchmark: clean $(TEST_BINS)
+benchmark: $(TEST_BINS)
 	@echo "Built with optimizations for benchmarking"
 
 extras: $(HIST_BIN) $(WCET_BIN)
 
 wcet: $(WCET_BIN)
 
-$(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC)
+$(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(WCET_BIN) $(EXTRAS_DIR)/wcet_benchmark.c $(SRC)
 
 frame_loop: $(FRAME_LOOP_BIN)
 
-$(FRAME_LOOP_BIN): examples/frame_loop.c $(SRC)
+$(FRAME_LOOP_BIN): examples/frame_loop.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXAMPLES_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(FRAME_LOOP_BIN) examples/frame_loop.c $(SRC)
 
 realtime_loop: $(REALTIME_LOOP_BIN)
 
-$(REALTIME_LOOP_BIN): examples/realtime_loop.c $(SRC)
+$(REALTIME_LOOP_BIN): examples/realtime_loop.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXAMPLES_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(REALTIME_LOOP_BIN) examples/realtime_loop.c $(SRC)
 
 particle_demo: $(PARTICLE_DEMO_BIN)
 
-$(PARTICLE_DEMO_BIN): examples/particle_demo.c $(SRC)
+$(PARTICLE_DEMO_BIN): examples/particle_demo.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXAMPLES_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -o $(PARTICLE_DEMO_BIN) examples/particle_demo.c $(SRC)
 
-$(HIST_BIN): $(EXTRAS_DIR)/latency_histogram.c $(SRC)
+$(HIST_BIN): $(EXTRAS_DIR)/latency_histogram.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(HIST_BIN) $(EXTRAS_DIR)/latency_histogram.c $(SRC)
 
 soak: CFLAGS = $(BASE_FLAGS) -O2 -DNDEBUG
-soak: clean $(SOAK_BIN)
+soak: $(SOAK_BIN)
 	./$(SOAK_BIN)
 
 soak_debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
-soak_debug: clean $(SOAK_BIN)
+soak_debug: $(SOAK_BIN)
 	./$(SOAK_BIN)
 
 soak_30: CFLAGS = $(BASE_FLAGS) -O2 -DNDEBUG
-soak_30: clean $(SOAK_BIN)
+soak_30: $(SOAK_BIN)
 	MM_SOAK_SECONDS=30 ./$(SOAK_BIN)
 
 soak_rt_30: CFLAGS = $(BASE_FLAGS) -O2 -DNDEBUG
-soak_rt_30: clean $(SOAK_BIN)
+soak_rt_30: $(SOAK_BIN)
 	MM_SOAK_SECONDS=30 MM_SOAK_RT=1 MM_SOAK_REPORT_MS=250 ./$(SOAK_BIN)
 
 run: $(TEST_BINS)

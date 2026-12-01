@@ -124,7 +124,8 @@ size/overflow guards and `mm_validate`'s corruption checks, the same places bugs
   - Header: add `__attribute__((malloc, alloc_size, alloc_align, warn_unused_result))` (behind a portability
     macro) and an export/visibility macro so compilers can optimize and warn.
 
-- [ ] **31. Makefile doesn't track headers or flags** (confirmed)
+- [x] **31. Makefile doesn't track headers or flags** (confirmed; fixed: `src/*.h` deps, `-MMD` for test
+  headers, `tests/bin/.cflags` stamp)
   Test binaries depend only on their `.c` file and `src/memoman.c`. After touching `src/memoman.h`,
   `tests/test_framework.h` or `tests/memoman_test_internal.h`, `make run` rebuilds 0 binaries and runs stale
   ones. After `make benchmark`, `make run` silently reruns the `-O3` binaries instead of rebuilding. Both give
