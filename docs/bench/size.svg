@@ -1,0 +1,37 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1100 334' width='1100' height='334' font-family='-apple-system, Segoe UI, Helvetica, Arial, sans-serif'>
+<rect width='1100' height='334' fill='#ffffff'/>
+<line x1='170' y1='16' x2='170' y2='256' stroke='#1d1d1f'/>
+<line x1='170' y1='256' x2='1010' y2='256' stroke='#1d1d1f'/>
+<line x1='170.0' y1='256' x2='170.0' y2='261' stroke='#1d1d1f'/>
+<text x='170.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>0</text>
+<line x1='338.0' y1='256' x2='338.0' y2='261' stroke='#1d1d1f'/>
+<text x='338.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>2000</text>
+<line x1='506.0' y1='256' x2='506.0' y2='261' stroke='#1d1d1f'/>
+<text x='506.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>4000</text>
+<line x1='674.0' y1='256' x2='674.0' y2='261' stroke='#1d1d1f'/>
+<text x='674.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>6000</text>
+<line x1='842.0' y1='256' x2='842.0' y2='261' stroke='#1d1d1f'/>
+<text x='842.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>8000</text>
+<line x1='1010.0' y1='256' x2='1010.0' y2='261' stroke='#1d1d1f'/>
+<text x='1010.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>10000</text>
+<text x='590.0' y='298' font-size='13' fill='#1d1d1f' text-anchor='middle'>Code bytes linked for init + allocate + free</text>
+<rect x='170' y='23' width='73.6' height='26' fill='#a39282'/>
+<text x='158' y='41.0' font-size='14' fill='#1d1d1f' text-anchor='end'>umm_malloc</text>
+<text x='251.6' y='41.0' font-size='14' fill='#1d1d1f'>876</text>
+<rect x='170' y='63' width='113.1' height='26' fill='#a39282'/>
+<text x='158' y='81.0' font-size='14' fill='#1d1d1f' text-anchor='end'>rlsf</text>
+<text x='291.1' y='81.0' font-size='14' fill='#1d1d1f'>1346</text>
+<rect x='170' y='103' width='152.1' height='26' fill='#a39282'/>
+<text x='158' y='121.0' font-size='14' fill='#1d1d1f' text-anchor='end'>o1heap</text>
+<text x='330.1' y='121.0' font-size='14' fill='#1d1d1f'>1811</text>
+<rect x='170' y='143' width='178.2' height='26' fill='#a39282'/>
+<text x='158' y='161.0' font-size='14' fill='#1d1d1f' text-anchor='end'>Conte TLSF</text>
+<text x='356.2' y='161.0' font-size='14' fill='#1d1d1f'>2122</text>
+<rect x='170' y='183' width='199.2' height='26' fill='#8a4b72'/>
+<text x='158' y='201.0' font-size='14' fill='#1d1d1f' text-anchor='end' font-weight='700'>memoman</text>
+<text x='377.2' y='201.0' font-size='14' fill='#1d1d1f'>2371</text>
+<rect x='170' y='223' width='758.2' height='26' fill='#a39282'/>
+<text x='158' y='241.0' font-size='14' fill='#1d1d1f' text-anchor='end'>dlmalloc</text>
+<text x='936.2' y='241.0' font-size='14' fill='#1d1d1f'>9026</text>
+<text x='170' y='320' font-size='12' fill='#6b6b70'>x86_64, gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, -O2, unused code removed by the linker (--gc-sections); rlsf: release build, LTO</text>
+</svg>

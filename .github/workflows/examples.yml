@@ -120,3 +120,31 @@ jobs:
         run: |
           echo "make check failed: see the step log, or the check-<sha> artifact for every log"
           exit 1
+
+  # Builds and runs the allocator comparison (bench/run.sh) so the adapters and
+  # the rlsf shim keep compiling. Runner timing is noisy, so the charts are only
+  # kept as an artifact; the README charts are generated on a quiet machine.
+  bench-compare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Comparison benchmark
+        run: CPU= BATCHES=300 OUT=build/bench-compare bench/run.sh
+
+      - name: Require every allocator
+        run: |
+          jq -r '.allocators[].name' build/bench-compare/stress_mixed.json | sort > got.txt
+          printf '%s\n' "Conte TLSF" dlmalloc "glibc malloc" memoman o1heap rlsf umm_malloc | sort > want.txt
+          diff want.txt got.txt
+
+      - name: Keep charts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-compare-${{ github.sha }}
+          path: build/bench-compare/
+          if-no-files-found: warn

@@ -30,6 +30,29 @@ It targets real-time and embedded workloads where predictability matters more th
   allocator instances, so creating/destroying allocators or adding/removing pools must be serialized by the caller.
 - TLSF pointer contract: non-NULL pointers passed to `mm_free()` and `mm_realloc()` must be live pointers returned by the same allocator. Invalid pointers, interior pointers, stale pointers, and double frees are undefined behavior.
 
+## Measured Performance
+
+Cost of one free + allocate pair at steady state on a 70 KiB arena (up to 256 live blocks), for ten
+request-size ranges. Lower is better; each violin is the spread of 2,000 batch means, the tick is the median.
+The methodology follows [rlsf](https://github.com/yvt/rlsf)'s benchmark (`bench/stress.c`).
+
+**Plain malloc/free** (natural alignment):
+
+![Cost per free + allocate pair with natural alignment, memoman vs Conte TLSF, rlsf, o1heap, umm_malloc, dlmalloc and glibc malloc](docs/bench/time_natural.svg)
+
+**Mixed alignment** (random 4/8/16/32 B, as in rlsf's benchmark; 16/32 B requests take the memalign path):
+
+![Cost per free + allocate pair with mixed alignment](docs/bench/time_mixed.svg)
+
+**Code size** linked for init + allocate + free (x86-64, `-O2`, unused code removed):
+
+![Code bytes linked for init, allocate and free per allocator](docs/bench/size.svg)
+
+Competitors are downloaded at build time from pinned, checksummed versions (`bench/fetch.sh`); none are
+kept in this repo. Regenerate everything with `make bench-compare` (needs `cargo` for rlsf).
+Times are TSC ticks on the machine named under each chart; compare allocators within a chart, not across
+machines.
+
 ## Build & Test
 
 ```bash
@@ -44,6 +67,7 @@ make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N fo
 
 ```bash
 make bench && ./extras/bin/benchmark_suite      # throughput (bulk, random churn, binary tree)
+make bench-compare                              # comparison charts in docs/bench (see Measured Performance)
 make wcet && ./extras/bin/wcet_benchmark        # per-operation latency (p50/p99/max)
 make extras && ./extras/bin/latency_histogram   # frame-loop latency histogram
 make examples                                   # all examples, built into examples/bin/
@@ -175,6 +199,8 @@ int mm_reset(tlsf_t alloc);
 │   ├── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
 │   ├── check.sh              # `make check` gate
 │   └── compare_results.py    # diff the deterministic metrics of two runs
+├── bench/                    # comparison benchmark: harness, adapters, rlsf shim, fetch/run/plot scripts
+├── docs/bench/               # comparison results and the README charts
 ├── dashboard/
 │   └── index.html            # results charts, published to GitHub Pages by the workflow
 ├── .github/workflows/

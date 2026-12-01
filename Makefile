@@ -28,7 +28,7 @@ FLAGS_STAMP = $(BIN_DIR)/.cflags
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
 .PHONY: all clean debug benchmark run check
-.PHONY: extras bench
+.PHONY: extras bench bench-compare
 .PHONY: wcet
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
 .PHONY: soak soak_debug
@@ -71,6 +71,11 @@ benchmark: $(TEST_BINS)
 extras: $(HIST_BIN) $(WCET_BIN) $(BENCH_BIN)
 
 bench: $(BENCH_BIN)
+
+# Comparison with Conte TLSF, rlsf, o1heap, umm_malloc, dlmalloc and glibc (downloaded at build time);
+# writes docs/bench/*.json and the README charts docs/bench/*.svg. See bench/run.sh.
+bench-compare:
+	@bench/run.sh
 
 $(BENCH_BIN): $(EXTRAS_DIR)/benchmark_suite.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)

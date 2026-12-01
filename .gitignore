@@ -61,3 +61,7 @@ Thumbs.db
 # Core dumps
 core
 core.*
+
+# Comparison benchmark: downloaded allocators and build output
+bench/third_party/
+bench/build/

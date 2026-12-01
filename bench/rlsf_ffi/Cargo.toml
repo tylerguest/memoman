@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# C ABI for rlsf so bench/stress.c can drive it like the C allocators.
+# cargo downloads rlsf from crates.io at build time; nothing is vendored.
+[package]
+name = "rlsf_ffi"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+rlsf = "=0.2.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# Standalone: not part of any parent workspace.
+[workspace]

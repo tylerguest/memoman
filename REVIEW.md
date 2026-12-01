@@ -249,6 +249,68 @@ niche memoman is already closest to:
 - [ ] **25. Statistics and lock hooks** (#8) for ISR/RTOS integration.
 - [ ] **26. External comparison** against at least one established allocator, kept as a separate harness
   outside the core, once the new benchmarks exist. A "competitive" claim needs it.
+  *Now in progress (pulled forward, see #33):* `bench/` compares memoman with Conte's TLSF, rlsf, o1heap,
+  umm_malloc, dlmalloc (mspace) and glibc malloc. Competitors are downloaded at build time from pinned
+  versions (checksummed), never kept in the repo.
+
+### Ideas from rlsf (yvt/rlsf, read 2026-12-01)
+
+rlsf is a Rust TLSF that is "smaller and faster than most `no_std` allocators" and shows it with charts.
+What we take from it, each mapped to the item it changes:
+
+- [ ] **33. rlsf-style benchmark and README charts** (#22, #26). Same methodology: a fixed ~70 KiB arena
+  filled to a steady state (up to 256 live blocks), then timed *free one + allocate one* pairs with random
+  size and alignment (4–32 B), for 10 size ranges from 1–8 B to 128–256 B. Report cycles per pair as a
+  violin plot (one row per allocator, one colour per size range) and code size (bytes linked for
+  init/alloc/free) as a bar chart, both as SVGs in `docs/` embedded in the README. Measured with the TSC on
+  x86-64 (rlsf used a Cortex-M4; add that when #23 has hardware).
+  *First results (`bench/`, Ryzen 7 3800X, GCC 15.2, rustc 1.100; range of median TSC ticks per pair
+  across the 10 size ranges; run-to-run variation is a few ticks):*
+
+  | Allocator | plain malloc/free | mixed alignment | code bytes |
+  | --- | ---: | ---: | ---: |
+  | memoman | 36–104 | 85–155 | 2,371 |
+  | Conte TLSF | 46–122 | 101–185 | 2,122 |
+  | rlsf | 35–127 | 70–144 | 1,346 |
+  | o1heap | 40–114 | 28–117 (ignores alignment) | 1,811 |
+  | umm_malloc | 85–202 | 74–206 (ignores alignment) | 876 |
+  | dlmalloc (mspace) | 20–88 | 46–152 | 9,026 |
+  | glibc malloc | 13–26 | 12–45 | n/a |
+
+  memoman beats Conte's TLSF in every range and beats rlsf on plain malloc/free from 1–64 B upward (rlsf ties
+  at 1–16 B). With mixed alignment rlsf wins the small ranges (70 vs 85 ticks at 1–16 B): its padded
+  aligned allocation (#35) is cheaper than our gap split, the main gap to close. dlmalloc stays faster on
+  plain malloc/free, and memoman has the largest code of the constant-time allocators (2,371 B vs rlsf
+  1,346 B, #17). rlsf's control structure (1,568 B, outside the arena) is 5x smaller than ours (8,072 B, #36).
+- [ ] **34. Alignment by block granularity, not header size** (shapes #5). rlsf makes every block a multiple
+  of `GRANULARITY` (4 words) with a half-granularity header, so payloads are naturally aligned. For us:
+  keep the 8-byte header, make block sizes multiples of 16 and start blocks at 8 mod 16. Every payload is
+  then 16-byte aligned with no extra header bytes. Target: `malloc_align16_pct` 100 with `usable_pct`
+  unchanged.
+- [ ] **35. Over-aligned allocations without a gap block** (alternative to today's `mm_memalign`). rlsf pads
+  the payload and stores a back-pointer to the header just before it (`UsedBlockPad`) instead of splitting
+  off a leading free block. One bucket search sized `size + align - granularity/2`; no fragment per call
+  (today: +0.37 free blocks per `memalign`), at the cost of up to `align - 16` padding. `mm_free` must then
+  find the header from the pointer: a flag bit or a fixed pad slot. Prototype behind a build option and
+  compare `memalign_cost` on the dashboard before choosing.
+- [ ] **36. Tiny configurable control structure** (concrete design for #20). rlsf takes `FLLEN`, `SLLEN`
+  and the bitmap integer widths as parameters (`Tlsf<u16, u16, 12, 16>` is ~800 B on 32-bit, vs our 3,956 B
+  on Cortex-M) and keeps no pool table: a permanently-used sentinel block ends each pool. Ours spends
+  ~1.5 KB on `pools[32]`; #19 moves pool links into the pools, which removes that table too.
+- [ ] **37. Large pools split into max-size blocks** (alternative fix for #1). rlsf splits a pool bigger
+  than the largest block into several blocks, each ending in a sentinel, so any pool size works. Step 2
+  rejects oversized pools first (smaller, safe fix); splitting can follow.
+- [ ] **38. Growing a pool in place** (extends `mm_add_pool`). rlsf's `append_free_block_ptr` merges memory
+  that starts right at the end of an existing pool into that pool, so a growing arena stays one region.
+- [ ] **39. Layers on top of the core** (shapes #23/#26 direction). rlsf: core `Tlsf` (no locks, no OS) ->
+  `FlexTlsf` (pulls new pools from a source callback, grows in place) -> `GlobalTlsf` (OS pages + lock) ->
+  `rlsf_override` (replaces `malloc`/`free`). memoman's equivalent: an optional `mm_source` callback for
+  auto-growth and an `LD_PRELOAD` shim, both outside `src/memoman.c`.
+- [ ] **40. README honesty and structure.** A "Drawbacks" section (no concurrency, size-class internal
+  fragmentation proportional to block size, no small-object fast path), a data-structure diagram of the
+  FL/SL bitmaps, and the measured charts up front.
+- Branchless mapping (rlsf uses a rotate instead of TLSF's linear small-block region) is worth trying when
+  #33 exists to measure it; not an item until it shows a win.
 
 ## Testing policy
 
@@ -330,7 +392,8 @@ measure timing only after the hot paths stop changing. Every step follows the te
    corruption-injection tests for each `mm_validate` check.
    *Tests:* `test_regress_pool_size` (5 GiB `MAP_NORESERVE` pool is rejected) and `test_regress_memalign_overflow`
    (`mm_memalign(64, SIZE_MAX)` and neighbours return NULL, heap still validates). Both fail before the fix.
-3. **Pool design and API-break batch.** Per-allocator pool list (#3, #19); `mm_reset` semantics (#14, #21);
+3. **Pool design and API-break batch.** Per-allocator pool list (#3, #19, which also gives #36 its pool-table
+   saving); `mm_reset` semantics (#14, #21);
    renames and cleanup (#9, #17); `mm_remove_pool` reports failure (#7); `mm_validate` rewrite over the pool
    list (#13); document the behaviour and complexity contract in the header (#28); then
    version macros and CHANGELOG (#27); migrate tests off the framework's API shims (#32).
@@ -340,7 +403,8 @@ measure timing only after the hot paths stop changing. Every step follows the te
    `mm_remove_pool` failure reporting.
    *Expected example change:* multi_heap goes all-ok (drop_arena, recreate, 2/4/8 threads).
 4. **Layout configuration.** #20 with 16-byte alignment (#5), max block size (#12, #15), pool size
-   rounding (#4).
+   rounding (#4). Use #34 for alignment and #36 for the configurable control structure; prototype #35
+   (padded memalign) behind an option and keep it only if the dashboard shows it pays.
    *Tests:* full suite under every configuration; alignment of every returned pointer; reported max size
    equals the largest size that succeeds (#15); odd-sized buffers are accepted.
    *Expected example change:* mcu_queue control share drops well below 12.3% with a small-pool config.
@@ -350,5 +414,6 @@ measure timing only after the hot paths stop changing. Every step follows the te
    *Tests:* debug mode catches double free and poisoned-memory access (expected-failure tests); stats match a
    physical walk; lock hooks are called in pairs; exact-fit succeeds on the confirmed 5168-byte case.
 6. **Benchmarks, documented WCET bounds and fragmentation metrics (#22, #30),** once the malloc/free paths
-   are final.
+   are final. The comparison harness (#33, #26) is built earlier, right after step 1, so every later step
+   shows up against rlsf and the others; README charts are regenerated after each step.
 7. **MCU footprint verification (#23) and external comparison harness (#26).**
