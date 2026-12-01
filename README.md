@@ -51,6 +51,14 @@ make examples                                   # all examples, built into examp
 
 Pin benchmark runs to one CPU (`taskset -c N`) for stable numbers.
 
+### Results dashboard
+
+Every push runs the unit tests and the example workloads in GitHub Actions
+(`.github/workflows/examples.yml`) and appends the results to `data/runs.jsonl` on the `gh-pages` branch.
+The charts (`dashboard/index.html`) are served at <https://tylerguest.github.io/memoman/>, one point per
+push, per branch. Footprint and fragmentation metrics are deterministic; latency comes from shared runners
+and is noisy.
+
 ## Minimal Example
 
 ```c
@@ -161,6 +169,10 @@ int mm_reset(tlsf_t alloc);
 │   └── realtime_loop.c, particle_demo.c                       # demos
 ├── scripts/
 │   └── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
+├── dashboard/
+│   └── index.html            # results charts, published to GitHub Pages by the workflow
+├── .github/workflows/
+│   └── examples.yml          # on push: tests + example workloads -> gh-pages data
 └── results/
     └── baseline.jsonl        # pre-fix baseline (allocator at f035b1b)
 ```

@@ -6,7 +6,8 @@ Items marked **confirmed** were reproduced with a probe program.
 
 ## Baseline measurements (2026-12-01, `30e26c8` + license)
 
-x86-64, Ryzen 7 3800X, GCC 15.2. Scratch harnesses, not yet in the repo.
+x86-64, Ryzen 7 3800X, GCC 15.2. The fuzz and fragmentation harnesses were scratch programs (the fuzz harness
+moves into `tests/` in step 1). Workload results from the step-0 examples are in `results/baseline.jsonl`.
 
 | Check | Result |
 | --- | --- |
@@ -156,6 +157,11 @@ size/overflow guards and `mm_validate`'s corruption checks, the same places bugs
 - [ ] **10. Library build**: no `libmemoman.a` target (`.gitignore` expects one), no install, CMake or pkg-config.
   `__builtin_clz*` blocks MSVC builds. The `#define _GNU_SOURCE` in `memoman.c` is unneeded.
 - [ ] **11. CI**: none. The 32-bit configuration is never built. Run ASan/UBSan and a short soak automatically.
+  The repo has a GitHub remote, but CI only runs on push, so the gate before pushing is a local
+  `make check`: unit tests at `-O0`/`-O2`/`-O3 -flto`, ASan+UBSan, a short fuzz run and the example
+  workloads. `.github/workflows/examples.yml` already runs the unit tests and example workloads on every
+  push and publishes the results dashboard (`dashboard/index.html` on GitHub Pages); switch it to
+  `make check` once that target exists.
   `make run` normally builds tests unoptimized. Also run them at `-O2` and `-O3 -flto` (all pass today,
   checked 2026-12-01), because aliasing or UB bugs in allocator code often appear only under optimization.
 - [ ] **12. Max block size**: 4 GiB (`FL_INDEX_MAX = 32`). Document it, or make it configurable.
@@ -178,8 +184,8 @@ Three things change structurally:
   - `mm_destroy` becomes a true no-op. Dropping or re-creating an arena can no longer corrupt anything.
   - Validation can walk pools through this list, which should also remove the big count tables (#13).
 
-  Decide together with #21 before implementing: a pure Conte-style design (no pool list at all) makes a
-  real reset impossible.
+  The list is justified without #21: `mm_validate(alloc)` and `mm_get_pool_for_ptr` need to enumerate the
+  allocator's pools either way. (A pure Conte-style design with no pool list would lose both.)
 
 - [ ] **20. Compile-time layout configuration**
   Alignment, second-level classes per tier and the maximum block size are hard-coded today. The control
@@ -190,10 +196,14 @@ Three things change structurally:
   - maximum pool/block size (derives `FL_INDEX_MAX`; shrinks the bucket table and fixes #12)
 
   Do this together with #5, since alignment already changes the layout.
+  *Baseline:* `mcu_queue` loses 12.3% of a 64 KiB arena to the control structure (8,072 B), the largest
+  measurable embedded cost. A 64 KiB max pool needs ~10 first-level classes instead of 25.
 
 - [ ] **21. Decide `mm_reset` semantics** (see #14)
-  Preferred: a real "discard all allocations" reset, O(number of pools). Conte's TLSF has no equivalent,
-  so it's a meaningful feature for frame/arena patterns.
+  Baseline correction: a whole-heap reset only helps when a heap holds nothing persistent. `frame_loop` mixes
+  persistent entities and per-frame data on one heap, so it can't use one, and a dedicated per-frame heap is
+  better served by a bump allocator than by TLSF. Low priority: pick the simplest honest behaviour (a real
+  O(pools) reset if it falls out of #19 for free, otherwise rename to `mm_is_empty`).
 
 ### Positioning: verifiable real-time / embedded TLSF
 
@@ -204,7 +214,9 @@ niche memoman is already closest to:
   *Baseline finding:* single-op timings (p50 20–40 ns) sit at the `clock_gettime` floor (~20 ns), so they
   measure the timer, not the allocator. Batched runs show ~4–20 ns per op. Use a cycle counter (`rdtsc`, or
   DWT `CYCCNT` on Cortex-M) and report worst-case paths in cycles, plus an analytical bound
-  (bitmap ops + list ops) that doesn't depend on the machine.
+  (bitmap ops + list ops) that doesn't depend on the machine. For the CI dashboard, where shared runners
+  make wall-clock timing noisy, consider instruction counts (e.g. `valgrind --tool=cachegrind`) as a stable
+  per-op cost signal.
 - [ ] **30. Fragmentation metrics** in the new benchmarks: largest free block vs total free under
   realistic churn, and failed-allocation rate near a full pool (good-fit rounding, #6). Low fragmentation is
   half of TLSF's pitch and is not measured today.
@@ -244,6 +256,9 @@ Every change ships with tests in the same commit. No item is checked off without
   (alignment 8/16, SL 16/32, 32-/64-bit).
 - **Before marking an item done:** `make run` passes, the suite passes under ASan/UBSan and at
   `-O2`/`-O3 -flto`, and a short soak/fuzz run is clean. Once CI exists (#11), CI enforces this.
+- **Example workloads:** after every step run `scripts/run_examples.sh` and compare with the previous
+  results file. Integrity and validate errors must stay 0. Latency or fragmentation changes beyond
+  run-to-run noise are explained in the commit message, and expected improvements are named per step.
 - **Docs claims are tested:** any number or guarantee written in the README or header (max sizes,
   alignment, complexity) has a test or benchmark that checks it.
 
@@ -260,42 +275,49 @@ measure timing only after the hot paths stop changing. Every step follows the te
      frames; worst-case cycles, fragmentation drift, end-of-frame cleanup cost. Tracks #21, #22, #30.
    - `examples/mcu_queue.c`: 64 KiB arena, interrupt-style packet buffers; control overhead, usable bytes,
      failure rate under pressure, worst-case cycles. Tracks #20, #6, #13, #23.
-   - `examples/doc_store.c`: JSON-like tree with `realloc`-grown strings/arrays and 64-byte-aligned SIMD
+   - `examples/doc_store.c`: record store with `realloc`-grown strings/arrays and 64-byte-aligned SIMD
      buffers; in-place realloc rate, alignment waste, fragmentation, integrity. Tracks #5, #2, #28, #30.
    - `scripts/run_examples.sh` builds and runs them and writes `results/<commit>.jsonl`.
+   - **Dashboard:** the `examples` GitHub Actions workflow runs them on every push and appends the results to
+     `gh-pages:data/runs.jsonl`; `dashboard/index.html` charts them per branch on GitHub Pages
+     (<https://tylerguest.github.io/memoman/>). Runner timing is noisy; footprint/fragmentation are exact.
    - Later milestone (after steps 3–5): `malloc` drop-in preload shim; count real programs that run.
    - **Recorded:** `results/baseline.jsonl` (allocator source unchanged since `f035b1b`). Headlines:
      multi_heap `drop_arena` crash (SIGSEGV), `recreate` hang, 2/4/8 threads fail `mm_validate` +
      `mm_validate_pool` (payloads intact); mcu_queue control struct 12.3% of a 64 KiB arena; doc_store
      realloc in place only 13.6% (frame_loop 99.8%). No integrity errors in any workload.
+   - Follow-up: doc_store's `memalign_waste_pct` is always 0 (sizes are multiples of 64 and the alignment gap
+     goes back to the free list). Replace it with gap fragments created per `mm_memalign` and pool bytes
+     consumed per aligned byte requested, before step 4 changes alignment (#5).
    *Tests:* every example verifies its own data (pattern/checksum) and `mm_validate`; an integrity failure
    is reported in the result line, never silently skipped.
-1. **Safety net.** Makefile dependency tracking (#31) first, then test hygiene (#32: remove the fake test
-   and dead code, add `mm_validate` to the 17 files missing it), shared internal header (#16), library
-   target (#10), CI with ASan/UBSan at `-O0`/`-O2`/`-O3 -flto` (#11), fuzz harness (#18) that runs random
-   ops with `mm_validate` after each step. 32-bit CI needs `gcc-multilib` or a cross compiler (not
-   installed on the dev machine).
-   *Tests:* after #31, `make run` must rebuild when any header changes. The current suite must pass
-   unchanged after moving internals to the shared header. Any test that fails once `mm_validate` is added
+1. **Safety net.** Test hygiene (#32: remove the fake test and dead code, add `mm_validate` to the 17 files
+   missing it), shared internal header (#16), fuzz harness moved from scratch into `tests/` (#18), local
+   `make check` gate (#11), doc_store metric fix (step 0 follow-up). (#31 done.)
+   *Tests:* the current suite must pass unchanged after moving internals to the shared header (#31 makes
+   sure it is actually rebuilt). Any test that fails once `mm_validate` is added
    is a real bug: record it here before fixing.
 2. **Quick memory-safety fixes.** #1 (pool size check) and #2 (memalign overflow guard), each with a
    regression test first. Both survive the later refactors.
    *Tests:* `test_regress_pool_size` (5 GiB `MAP_NORESERVE` pool is rejected) and `test_regress_memalign_overflow`
    (`mm_memalign(64, SIZE_MAX)` and neighbours return NULL, heap still validates). Both fail before the fix.
-3. **Pool design and API-break batch.** Per-allocator pool list (#3, #19) together with real reset
-   (#14, #21); renames and cleanup (#9, #17); `mm_remove_pool` reports failure (#7); `mm_validate` rewrite
-   over the pool list (#13); document the behaviour and complexity contract in the header (#28); then
+3. **Pool design and API-break batch.** Per-allocator pool list (#3, #19); `mm_reset` semantics (#14, #21);
+   renames and cleanup (#9, #17); `mm_remove_pool` reports failure (#7); `mm_validate` rewrite over the pool
+   list (#13); document the behaviour and complexity contract in the header (#28); then
    version macros and CHANGELOG (#27); migrate tests off the framework's API shims (#32).
    *Tests:* first port the confirmed probes (registry use-after-free and re-create hang) as failing
    regression tests. Then: many pools (>32), independent instances on separate threads, dropping/re-creating
    arenas without `mm_destroy`, reset with live allocations, `mm_validate` stack usage under a limit, and
    `mm_remove_pool` failure reporting.
+   *Expected example change:* multi_heap goes all-ok (drop_arena, recreate, 2/4/8 threads).
 4. **Layout configuration.** #20 with 16-byte alignment (#5), max block size (#12, #15), pool size
    rounding (#4).
    *Tests:* full suite under every configuration; alignment of every returned pointer; reported max size
    equals the largest size that succeeds (#15); odd-sized buffers are accepted.
-5. **Features.** Debug mode with sanitizer/Valgrind hooks (#7, #24, #29), stats and lock hooks (#8, #25),
-   exact-fit fallback (#6), header annotations (rest of #18).
+   *Expected example change:* mcu_queue control share drops well below 12.3% with a small-pool config.
+5. **Packaging and features.** Library target (#10), GitHub Actions workflow running `make check` (#11),
+   debug mode with sanitizer/Valgrind hooks (#7, #24, #29), stats and lock hooks (#8, #25), exact-fit
+   fallback (#6), header annotations (rest of #18).
    *Tests:* debug mode catches double free and poisoned-memory access (expected-failure tests); stats match a
    physical walk; lock hooks are called in pairs; exact-fit succeeds on the confirmed 5168-byte case.
 6. **Benchmarks, documented WCET bounds and fragmentation metrics (#22, #30),** once the malloc/free paths

@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: MIT
+#
+# On every push: run the unit tests and the example workloads, then append the
+# results to data/runs.jsonl on the gh-pages branch and refresh the dashboard
+# (dashboard/index.html), served by GitHub Pages.
+name: examples
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Serialize gh-pages updates so concurrent pushes don't race.
+concurrency:
+  group: examples-dashboard
+  cancel-in-progress: false
+
+jobs:
+  examples:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unit tests
+        id: tests
+        continue-on-error: true
+        run: make run
+
+      - name: Example workloads
+        id: examples
+        continue-on-error: true
+        run: OUT=results/ci.jsonl scripts/run_examples.sh
+
+      - name: Keep raw results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: examples-${{ github.sha }}
+          path: results/ci.jsonl
+          if-no-files-found: warn
+
+      - name: Publish to gh-pages
+        if: always()
+        env:
+          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+          EXAMPLES_OUTCOME: ${{ steps.examples.outcome }}
+        run: |
+          set -euo pipefail
+          test -s results/ci.jsonl || { echo "no results to publish"; exit 0; }
+          run_line=$(jq -s -c \
+            --arg branch "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg msg "$(git log -1 --format=%s)" \
+            --arg tests "$TESTS_OUTCOME" --arg ex "$EXAMPLES_OUTCOME" \
+            '{run: (.[0].run + {branch: $branch, sha: $sha, run_url: $url, message: $msg,
+                                tests: $tests, examples_outcome: $ex, runner: "github"}),
+              examples: .[1:]}' results/ci.jsonl)
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          pages="$RUNNER_TEMP/pages"
+          if git ls-remote --exit-code origin gh-pages >/dev/null; then
+            git fetch --depth 1 origin gh-pages
+            git worktree add "$pages" FETCH_HEAD
+            git -C "$pages" checkout -B gh-pages
+          else
+            git worktree add --detach "$pages"
+            git -C "$pages" checkout --orphan gh-pages
+            git -C "$pages" rm -rfq .
+          fi
+
+          mkdir -p "$pages/data"
+          cp dashboard/index.html "$pages/index.html"
+          touch "$pages/.nojekyll"
+          echo "$run_line" >> "$pages/data/runs.jsonl"
+          git -C "$pages" add -A
+          git -C "$pages" commit -qm "results: $GITHUB_REF_NAME ${GITHUB_SHA::7}"
+
+          for attempt in 1 2 3; do
+            if git -C "$pages" push origin gh-pages; then exit 0; fi
+            # Another run published first: replay this run's line on top of it.
+            git -C "$pages" fetch --depth 1 origin gh-pages
+            git -C "$pages" reset -q --hard FETCH_HEAD
+            cp dashboard/index.html "$pages/index.html"
+            echo "$run_line" >> "$pages/data/runs.jsonl"
+            git -C "$pages" add -A
+            git -C "$pages" commit -qm "results: $GITHUB_REF_NAME ${GITHUB_SHA::7}"
+          done
+          echo "failed to push gh-pages" >&2
+          exit 1
+
+      - name: Fail if tests or examples failed
+        if: steps.tests.outcome == 'failure' || steps.examples.outcome == 'failure'
+        run: |
+          echo "unit tests: ${{ steps.tests.outcome }}, examples: ${{ steps.examples.outcome }}"
+          exit 1
