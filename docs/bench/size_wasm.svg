@@ -1,0 +1,39 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1100 334' width='1100' height='334' font-family='-apple-system, Segoe UI, Helvetica, Arial, sans-serif'>
+<rect width='1100' height='334' fill='#ffffff'/>
+<line x1='170' y1='16' x2='170' y2='256' stroke='#1d1d1f'/>
+<line x1='170' y1='256' x2='1010' y2='256' stroke='#1d1d1f'/>
+<line x1='170.0' y1='256' x2='170.0' y2='261' stroke='#1d1d1f'/>
+<text x='170.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>0</text>
+<line x1='310.0' y1='256' x2='310.0' y2='261' stroke='#1d1d1f'/>
+<text x='310.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>2000</text>
+<line x1='450.0' y1='256' x2='450.0' y2='261' stroke='#1d1d1f'/>
+<text x='450.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>4000</text>
+<line x1='590.0' y1='256' x2='590.0' y2='261' stroke='#1d1d1f'/>
+<text x='590.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>6000</text>
+<line x1='730.0' y1='256' x2='730.0' y2='261' stroke='#1d1d1f'/>
+<text x='730.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>8000</text>
+<line x1='870.0' y1='256' x2='870.0' y2='261' stroke='#1d1d1f'/>
+<text x='870.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>10000</text>
+<line x1='1010.0' y1='256' x2='1010.0' y2='261' stroke='#1d1d1f'/>
+<text x='1010.0' y='276' font-size='13' fill='#1d1d1f' text-anchor='middle'>12000</text>
+<text x='590.0' y='298' font-size='13' fill='#1d1d1f' text-anchor='middle'>Code bytes linked for init + allocate + free</text>
+<rect x='170' y='23' width='80.7' height='26' fill='#a39282'/>
+<text x='158' y='41.0' font-size='14' fill='#1d1d1f' text-anchor='end'>rlsf</text>
+<text x='258.7' y='41.0' font-size='14' fill='#1d1d1f'>1153</text>
+<rect x='170' y='63' width='84.1' height='26' fill='#a39282'/>
+<text x='158' y='81.0' font-size='14' fill='#1d1d1f' text-anchor='end'>umm_malloc</text>
+<text x='262.1' y='81.0' font-size='14' fill='#1d1d1f'>1202</text>
+<rect x='170' y='103' width='136.6' height='26' fill='#a39282'/>
+<text x='158' y='121.0' font-size='14' fill='#1d1d1f' text-anchor='end'>o1heap</text>
+<text x='314.6' y='121.0' font-size='14' fill='#1d1d1f'>1952</text>
+<rect x='170' y='143' width='201.5' height='26' fill='#a39282'/>
+<text x='158' y='161.0' font-size='14' fill='#1d1d1f' text-anchor='end'>Conte TLSF</text>
+<text x='379.5' y='161.0' font-size='14' fill='#1d1d1f'>2879</text>
+<rect x='170' y='183' width='232.3' height='26' fill='#8a4b72'/>
+<text x='158' y='201.0' font-size='14' fill='#1d1d1f' text-anchor='end' font-weight='700'>memoman</text>
+<text x='410.3' y='201.0' font-size='14' fill='#1d1d1f'>3319</text>
+<rect x='170' y='223' width='748.6' height='26' fill='#a39282'/>
+<text x='158' y='241.0' font-size='14' fill='#1d1d1f' text-anchor='end'>dlmalloc</text>
+<text x='926.6' y='241.0' font-size='14' fill='#1d1d1f'>10694</text>
+<text x='170' y='320' font-size='12' fill='#6b6b70'>wasm32, clang version 23.1.0-wasi-sdk, -O2, unused code removed by the linker (--gc-sections); rlsf: release build, LTO; libc linked statically</text>
+</svg>

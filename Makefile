@@ -27,7 +27,7 @@ FLAGS_STAMP = $(BIN_DIR)/.cflags
 # -MMD covers each test's own headers (test_framework.h, memoman_test_internal.h).
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
-.PHONY: all clean debug benchmark run check
+.PHONY: all clean debug benchmark run check check-wasm
 .PHONY: extras bench bench-compare
 .PHONY: wcet
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
@@ -59,6 +59,10 @@ clean:
 # Pre-push gate: all optimization levels, sanitizers, fuzzing, examples. See scripts/check.sh.
 check:
 	@scripts/check.sh
+
+# The unit tests and fuzzer as 32-bit wasm32 under wasmtime (tools fetched into toolchains/ on first use).
+check-wasm:
+	@scripts/wasm.sh
 
 debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
 debug: $(TEST_BINS)

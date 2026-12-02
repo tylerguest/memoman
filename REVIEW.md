@@ -18,6 +18,7 @@ How to use this file:
 - Open memory-safety bug: #3 (global pool registry). #1 and #2 are fixed with regression tests.
 - Gate: `make check` passes (195 checks); one expected failure, ThreadSanitizer on `multi_heap` (#3).
   Branch coverage of `memoman.c` by the unit tests: 84.8% taken (73% at the baseline).
+  `make check-wasm` runs the unit tests and fuzzer as 32-bit wasm32 (77 checks), in CI too.
   CI runs `make check` and the comparison on every push, and publishes the results dashboard
   (<https://tylerguest.github.io/memoman/>).
 - Against the competition: level with rlsf on plain malloc/free and ahead of Conte's TLSF everywhere except
@@ -40,7 +41,8 @@ Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94�
 | pair cost at 32 B alignment (`align`) | 132 | 100 | o1heap 80 | ≤ rlsf | G1 |
 | arena filled before first failure, 256–4095 B requests (`capacity`; higher is better) | 86.6–87.1% | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
 | control structure, 64-bit | 8,072 B in arena | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB (small-pool config) | G2 |
-| code linked for init/alloc/free (`codesize.json`) | 2,371 B | 1,346 B | umm 876 B | ≤ 1,600 B | G3 |
+| code linked for init/alloc/free (`codesize.json`) | 2,339 B | 1,346 B | umm 876 B | ≤ 1,600 B | G3 |
+| the same on wasm32 (`codesize_wasm.json`) | 3,319 B | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
 | single-call allocate p99.9 (`tail`) | 234 | 156 | o1heap/glibc 117–156 | ≤ rlsf | G4 |
 
 Already ahead: faster than Conte's TLSF in every size range, and faster than rlsf at natural alignment
@@ -72,7 +74,8 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
     rlsf's whole init at 297 B (#19 removes the registry and descriptor table);
   - `block_locate_free` 275 B.
 
-  *Done when:* ≤ 1,600 B on x86-64 `-O2`.
+  On wasm32 the gap is wider: 3,319 B vs rlsf 1,153 B (2.9x, against 1.75x on x86-64).
+  *Done when:* ≤ 1,600 B on x86-64 `-O2` and on wasm32.
 - [ ] **G4. Worst case is our pitch but not yet shown.** Step 7 (#22).
   `tail` mode, allocate p50/p99/p99.9: memoman 117/195/234, rlsf 78/156/156, o1heap 78/117/156, Conte
   117–156/234/273, dlmalloc 117/273/351. Our slow calls are the memalign gap split (G1 should fix most of it).
@@ -108,6 +111,15 @@ scorecard updated.
   - #11 `make check` gate, including ThreadSanitizer, with CI running it;
   - new dashboard metrics: 16 B alignment share, footprint, `malloc`/`memalign` fragmentation cost;
   - CI flags any change in the deterministic metrics.
+
+  Added after step 3, the 32-bit gate:
+  - `make check-wasm`: the unit tests (`-O0`, `-O2`) and the fuzzer as wasm32 under wasmtime, also in CI.
+    wasm32 is ILP32, so this is memoman's first run with a 4-byte `size_t` and alignment. wasi-sdk and
+    wasmtime are fetched pinned and checksummed (`scripts/wasm_tools.sh`).
+  - The allocator passed unchanged. Fixed on the way: two never-called helpers clang flagged (#17), and two
+    tests with 64-bit sizes baked in (`test_pools`, `test_derived_constraints`).
+  - `bench-compare` measures code size on wasm32 too, as rlsf's README does (`size_wasm.svg`). The probe
+    stubs `printf`: Conte's TLSF calls it on errors, which with a static libc adds ~14 KB of stdio.
 
   Found on the way: `test_pool_handles` leaked six stack allocators whose dangling registry entries hung
   `mm_validate` on other heaps (#3).
@@ -271,9 +283,9 @@ scorecard updated.
 - [x] **16. Test header duplicated the internal layout.** Done in step 1: `src/memoman_internal.h` is shared
   by `memoman.c` and `tests/memoman_test_internal.h`, with machine code unchanged.
 - [ ] **17. Dead and redundant code.** Step 4; feeds G3.
-  - `mm_block_header_sane` and `mm_block_ptr_in_pool` are never called.
+  - ~~`mm_block_header_sane` and `mm_block_ptr_in_pool` are never called.~~ Deleted with the wasm32 gate.
   - `block_next_safe`, `split_block` and `block_mark_as_free` take an unused `ctrl`.
-  - `copy_realloc_payload` hand-unrolls fixed-size memcpys, which compilers already do.
+  - `copy_realloc_payload` hand-unrolls fixed-size memcpys, which compilers already do (573 B on wasm32).
   - `mm_init_in_place` is an exact alias of `mm_create_with_pool`.
   - The `TLSF_SLI*` / `TLSF_FLI*` alias macros duplicate the real names.
   - The `#define _GNU_SOURCE` in `memoman.c` is unneeded.
@@ -308,7 +320,9 @@ scorecard updated.
   - the results dashboard, which flags deterministic-metric changes;
   - the `bench-compare` job (all seven allocators must build and run).
 
-  Remaining (step 6): a 32-bit build and run, a short soak, and branch-coverage tracking.
+  - `make check-wasm` (32-bit wasm32) job.
+
+  Remaining (step 6): a short soak and branch-coverage tracking.
 - [~] **27. License and version.** License done: MIT (`LICENSE`), SPDX lines, README section. Remaining
   (step 4): `MEMOMAN_VERSION_*` macros and a CHANGELOG once the API stabilizes.
 
@@ -344,10 +358,10 @@ changes structurally: pool tracking (#19), layout configuration (#20, #36), alig
   - `clock_gettime` costs ~20 ns, so it measures the timer rather than the allocator.
   - Zen 2's TSC has a 39-tick step, so time batches, or count cycles with `perf` where permitted.
   - For CI, instruction counts (`valgrind --tool=cachegrind`) give a stable per-op signal on noisy runners.
-- [ ] **23. Small configurable footprint, verified on 32-bit and a Cortex-M class target.** Step 8.
-  It compiles cleanly for Cortex-M4 and M0 (no libgcc calls for clz/ctz), but nothing 32-bit has run yet; that
-  needs `gcc-multilib` or QEMU. Add a Cortex-M run of the comparison when hardware is available (rlsf's
-  published numbers are from an STM32F401).
+- [~] **23. Small configurable footprint, verified on 32-bit and a Cortex-M class target.** Step 8.
+  32-bit runs on wasm32 (`make check-wasm`). It compiles cleanly for Cortex-M4 and M0 (no libgcc
+  calls for clz/ctz). Remaining: the tests under QEMU on Cortex-M, `arm-none-eabi` code size in the
+  comparison, and a cycle-timed run on hardware (rlsf's published numbers are from an STM32F401).
 - [ ] **24. Opt-in debug mode.** Step 6, carried by #7, with #29.
 - [ ] **25. Statistics and lock hooks for ISR/RTOS integration.** Step 6, carried by #8.
 - [x] **26. External comparison.** Done as `bench/` (#33): Conte TLSF, rlsf, o1heap, umm_malloc, dlmalloc
@@ -413,9 +427,10 @@ Every change ships with tests in the same commit. No item is checked off without
   operation), not just the return value. `RUN_TEST` does this for the shared heap; own instances validate
   their heaps explicitly.
 - **Layout or config changes (#5, #20):** run the full suite under every supported configuration
-  (alignment 8/16, SL 16/32, small-pool, 32-/64-bit).
-- **Before marking an item done:** `make check` passes. It covers the unit tests at `-O0`/`-O2`/`-O3 -flto`,
-  ASan+UBSan, TSan, fuzz, framework self-tests and examples. An XFAIL that starts passing fails the gate
+  (alignment 8/16, SL 16/32, small-pool), on 64-bit (`make check`) and 32-bit (`make check-wasm`).
+- **Before marking an item done:** `make check` and `make check-wasm` pass. They cover the unit tests at
+  `-O0`/`-O2`/`-O3 -flto`, ASan+UBSan, TSan, fuzz, framework self-tests and examples, and the unit tests and
+  fuzz as 32-bit wasm32. An XFAIL that starts passing fails the gate
   until its entry is removed together with the fix.
 - **Example workloads:** after every step run `scripts/run_examples.sh` and diff with the previous results
   (`scripts/compare_results.py`). Integrity and validate errors must stay 0. Explain deterministic-metric

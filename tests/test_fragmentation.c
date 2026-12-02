@@ -18,7 +18,6 @@ static double calculate_fragmentation(void) {
 
   size_t total_free = 0;
   size_t largest_block = 0;
-  int free_block_count = 0;
 
   /* Iterate through all free lists */
   for (int fl = 0; fl < TLSF_FLI_MAX; fl++) {
@@ -30,7 +29,6 @@ static double calculate_fragmentation(void) {
       while (block != NULL && block != &ctrl->block_null) {
         size_t block_size = block->size & TLSF_SIZE_MASK;
         total_free += block_size;
-        free_block_count++;
 
         if (block_size > largest_block) { largest_block = block_size; }
 

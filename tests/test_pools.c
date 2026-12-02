@@ -7,10 +7,11 @@ static inline size_t block_size(const tlsf_block_t* block) { return block->size 
 static inline int block_is_prev_free(const tlsf_block_t* block) { return (block->size & TLSF_PREV_FREE) != 0; }
 
 static int test_allocation_across_pools(void) {
-  /* Pool 1: ~12KB. 
-   * mm_size() is ~8KB, leaving ~4KB for allocation. */
+  /* Pool 1: the control structure plus ~4 KB for allocation (12 KB on 64-bit, where mm_size() is ~8 KB). */
   uint8_t pool1[12288] __attribute__((aligned(8)));
-  tlsf_t alloc = mm_create_with_pool(pool1, sizeof(pool1));
+  const size_t pool1_bytes = mm_size() + 4216;
+  ASSERT_LE(pool1_bytes, sizeof(pool1));
+  tlsf_t alloc = mm_create_with_pool(pool1, pool1_bytes);
   
   /* Fill Pool 1 */
   void* p1 = (mm_malloc)(alloc, 3000);

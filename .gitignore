@@ -65,3 +65,6 @@ core.*
 # Comparison benchmark: downloaded allocators and build output
 bench/third_party/
 bench/build/
+
+# 32-bit gate toolchain (scripts/wasm.sh)
+toolchains/

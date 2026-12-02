@@ -333,39 +333,6 @@ static void control_construct(mm_allocator_t* allocator) {
   }
 }
 
-/* Pointer safety helpers. */
-static inline int mm_block_ptr_in_pool(const mm_pool_desc_t* desc, const tlsf_block_t* block) {
-  if (!desc || !block) return 0;
-  uintptr_t addr = (uintptr_t)block;
-  return addr >= (uintptr_t)desc->start && addr < (uintptr_t)desc->end;
-}
-
-static inline int mm_block_header_sane(const mm_pool_desc_t* desc, const tlsf_block_t* block) {
-  if (!desc || !desc->start || !desc->end) return 0;
-  if (desc->bytes == 0) return 0;
-  if (desc->end <= desc->start) return 0;
-  if (!mm_block_ptr_in_pool(desc, block)) return 0;
-
-  size_t sz = block_size((tlsf_block_t*)block);
-  if (sz < TLSF_MIN_BLOCK_SIZE) return 0;
-  if ((sz % ALIGNMENT) != 0) return 0;
-
-  uintptr_t block_addr = (uintptr_t)block;
-  uintptr_t end_addr = (uintptr_t)desc->end;
-  if (block_addr > end_addr) return 0;
-  if ((end_addr - block_addr) < BLOCK_HEADER_OVERHEAD) return 0;
-
-  size_t max_payload = (size_t)(end_addr - block_addr - BLOCK_HEADER_OVERHEAD);
-  if (sz > max_payload) return 0;
-  if (sz > SIZE_MAX - BLOCK_HEADER_OVERHEAD) return 0;
-
-  tlsf_block_t* epilogue = (tlsf_block_t*)((char*)desc->end - BLOCK_HEADER_OVERHEAD);
-  uintptr_t end = block_addr + BLOCK_HEADER_OVERHEAD + sz;
-  if (end < block_addr) return 0;
-  if (end > (uintptr_t)epilogue) return 0;
-  return 1;
-}
-
 static inline void block_mark_as_free(mm_allocator_t* ctrl, tlsf_block_t* block) {
   (void)ctrl;
   tlsf_block_t* next = block_link_next(block);

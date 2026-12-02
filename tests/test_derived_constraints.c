@@ -69,7 +69,7 @@ static int test_split_respects_min_block_size(void) {
   ASSERT_NOT_NULL(alloc2);
 
   void* g1 = (mm_malloc)(alloc2, 64);
-  void* t = (mm_malloc)(alloc2, 240);
+  void* t = (mm_malloc)(alloc2, small_block_size - 16); /* 240 on 64-bit */
   void* g2 = (mm_malloc)(alloc2, 64);
   ASSERT_NOT_NULL(g1);
   ASSERT_NOT_NULL(t);

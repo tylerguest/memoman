@@ -30,6 +30,13 @@ extern const bench_alloc_t BENCH_ADAPTER;
 #define PROBE BENCH_ADAPTER
 #endif
 
+/* Conte's TLSF calls printf in its error paths; with a static libc (wasm32) that would add ~14 KB of stdio.
+** No probe prints, so printf is a stub everywhere and the charts show allocator code. */
+int printf(const char* fmt, ...) {
+  (void)fmt;
+  return 0;
+}
+
 static unsigned char arena[4096] __attribute__((aligned(64)));
 
 int main(int argc, char** argv) {

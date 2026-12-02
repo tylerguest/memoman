@@ -9,7 +9,7 @@ dependencies.
 Usage: plot.py DIR   (reads stress_{mixed,natural,align,capacity,tail}.json and
                       codesize.json from DIR; writes time_mixed.svg,
                       time_natural.svg, align.svg, capacity.svg, tail.svg,
-                      size.svg)
+                      size.svg, size_wasm.svg from codesize_wasm.json)
 """
 import html
 import json
@@ -194,7 +194,8 @@ def size_svg(sizes):
         out.append(f"<text x='{sx(a['code_bytes']) + 8:.1f}' y='{y + (row_h - 14) / 2 + 5:.1f}' font-size='14' fill='{INK}'>{a['code_bytes']}</text>")
     out.append(f"<text x='{left}' y='{top + plot_h + 64}' font-size='12' fill='{MUTED}'>"
                f"{esc(sizes['arch'])}, {esc(sizes['compiler'])}, -O2, unused code removed by the linker (--gc-sections)"
-               + ("; rlsf: release build, LTO" if any(a["key"] == "rlsf" for a in rows) else "") + "</text>")
+               + ("; rlsf: release build, LTO" if any(a["key"] == "rlsf" for a in rows) else "")
+               + ("; libc linked statically" if sizes["arch"] == "wasm32" else "") + "</text>")
     out.append("</svg>")
     return "\n".join(out)
 
@@ -294,6 +295,10 @@ def bench_metrics(d):
     if os.path.exists(path):
         with open(path) as f:
             out["code_bytes"] = {DISPLAY.get(a["key"], a["key"]): a["code_bytes"] for a in json.load(f)["allocators"]}
+    path = os.path.join(d, "codesize_wasm.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            out["code_bytes_wasm"] = {DISPLAY.get(a["key"], a["key"]): a["code_bytes"] for a in json.load(f)["allocators"]}
     path = os.path.join(d, "stress_capacity.json")
     if os.path.exists(path):
         with open(path) as f:
@@ -329,12 +334,13 @@ def main(argv):
                 f.write(svg + "\n")
     with open(os.path.join(d, "bench_metrics.json"), "w") as f:
         f.write(json.dumps(bench_metrics(d), separators=(",", ":")) + "\n")
-    path = os.path.join(d, "codesize.json")
-    if os.path.exists(path):
-        with open(path) as f:
-            sizes = json.load(f)
-        with open(os.path.join(d, "size.svg"), "w") as f:
-            f.write(size_svg(sizes) + "\n")
+    for src, dst in (("codesize.json", "size.svg"), ("codesize_wasm.json", "size_wasm.svg")):
+        path = os.path.join(d, src)
+        if os.path.exists(path):
+            with open(path) as f:
+                sizes = json.load(f)
+            with open(os.path.join(d, dst), "w") as f:
+                f.write(size_svg(sizes) + "\n")
     return 0
 
 

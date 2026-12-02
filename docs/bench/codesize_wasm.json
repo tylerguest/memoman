@@ -1,0 +1,1 @@
+{"arch":"wasm32","compiler":"clang version 23.1.0-wasi-sdk","allocators":[{"key":"memoman","code_bytes":3319},{"key":"tlsf","code_bytes":2879},{"key":"rlsf","code_bytes":1153},{"key":"o1heap","code_bytes":1952},{"key":"umm","code_bytes":1202},{"key":"dlmalloc","code_bytes":10694}]}

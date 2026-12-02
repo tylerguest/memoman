@@ -104,8 +104,13 @@ that a real-time system cares about:
 
 ![Code bytes linked for init, allocate and free per allocator](docs/bench/size.svg)
 
+The same on **WebAssembly** (wasm32, wasi-sdk), where libc is linked statically as on most embedded targets:
+
+![Code bytes linked for init, allocate and free per allocator on wasm32](docs/bench/size_wasm.svg)
+
 Competitors are downloaded at build time from pinned, checksummed versions (`bench/fetch.sh`); none are
-kept in this repo. Regenerate everything with `make bench-compare` (needs `cargo` for rlsf).
+kept in this repo. Regenerate everything with `make bench-compare` (needs `cargo` for rlsf, and
+`rustup target add wasm32-wasip1` for its wasm size).
 Times are TSC ticks on the machine named under each chart; compare allocators within a chart, not across
 machines.
 
@@ -115,6 +120,7 @@ machines.
 make run                    # build + run the unit tests
 make run DEBUG=1 TIMING=1   # full per-test output + per-test timing
 make check                  # pre-push gate: -O0/-O2/-O3 -flto, ASan+UBSan, TSan, fuzz, examples (~1.5 min)
+make check-wasm             # unit tests + fuzz as 32-bit wasm32 under wasmtime (fetches wasi-sdk, wasmtime)
 make debug                  # tests with debug symbols (no separate allocator mode)
 make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N for time mode)
 ```
@@ -254,6 +260,8 @@ int mm_reset(tlsf_t alloc);
 ├── scripts/
 │   ├── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
 │   ├── check.sh              # `make check` gate
+│   ├── wasm.sh               # `make check-wasm`: the tests as 32-bit wasm32
+│   ├── wasm_tools.sh         # fetches pinned wasi-sdk and wasmtime into toolchains/
 │   └── compare_results.py    # diff the deterministic metrics of two runs
 ├── bench/                    # comparison benchmark: harness, adapters, rlsf shim, fetch/run/plot scripts
 ├── docs/bench/               # comparison results and the README charts

@@ -136,6 +136,23 @@ jobs:
           echo "make check failed: see the step log, or the check-<sha> artifact for every log"
           exit 1
 
+  # The unit tests and fuzzer as 32-bit wasm32 (scripts/wasm.sh): the only
+  # configuration with a 4-byte size_t and alignment.
+  wasm32:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: make check-wasm
+        run: make check-wasm
+
+      - name: Keep logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm32-${{ github.sha }}
+          path: build/wasm/
+
   # Builds and runs the allocator comparison (bench/run.sh) so the adapters and
   # the rlsf shim keep compiling. Runner timing is noisy, so the charts are only
   # kept as an artifact; the README charts are generated on a quiet machine.
@@ -145,7 +162,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-wasip1
+          rustup default stable
 
       - name: Comparison benchmark
         run: CPU= BATCHES=300 OUT=build/bench-compare bench/run.sh
@@ -160,6 +179,7 @@ jobs:
             [ "$got" = "$want" ] || { echo "stress $mode: $got allocators, want $want"; exit 1; }
           done
           test -s build/bench-compare/bench_metrics.json
+          test "$(jq '.allocators | length' build/bench-compare/codesize_wasm.json)" = 6
 
       - name: Keep charts
         if: always()
