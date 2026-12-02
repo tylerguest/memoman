@@ -49,8 +49,8 @@
 <text x='275.6' y='217.0' font-size='10' fill='#6b6b70'>117</text>
 <rect x='170' y='219.0' width='134.2' height='10' fill='#3a6fd8'/>
 <text x='309.2' y='228.0' font-size='10' fill='#6b6b70'>156</text>
-<rect x='170' y='230.0' width='503.1' height='10' fill='#1d3f8a'/>
-<text x='678.1' y='239.0' font-size='10' fill='#6b6b70'>585</text>
+<rect x='170' y='230.0' width='402.5' height='10' fill='#1d3f8a'/>
+<text x='577.5' y='239.0' font-size='10' fill='#6b6b70'>468</text>
 <text x='158' y='282.0' font-size='14' fill='#1d1d1f' text-anchor='end'>umm_malloc</text>
 <rect x='170' y='255.0' width='134.2' height='10' fill='#c7d7e8'/>
 <text x='309.2' y='264.0' font-size='10' fill='#6b6b70'>156</text>
@@ -58,8 +58,8 @@
 <text x='409.8' y='275.0' font-size='10' fill='#6b6b70'>273</text>
 <rect x='170' y='277.0' width='301.9' height='10' fill='#3a6fd8'/>
 <text x='476.9' y='286.0' font-size='10' fill='#6b6b70'>351</text>
-<rect x='170' y='288.0' width='402.5' height='10' fill='#1d3f8a'/>
-<text x='577.5' y='297.0' font-size='10' fill='#6b6b70'>468</text>
+<rect x='170' y='288.0' width='436.0' height='10' fill='#1d3f8a'/>
+<text x='611.0' y='297.0' font-size='10' fill='#6b6b70'>507</text>
 <text x='158' y='340.0' font-size='14' fill='#1d1d1f' text-anchor='end'>dlmalloc</text>
 <rect x='170' y='313.0' width='100.6' height='10' fill='#c7d7e8'/>
 <text x='275.6' y='322.0' font-size='10' fill='#6b6b70'>117</text>
@@ -67,8 +67,8 @@
 <text x='409.8' y='333.0' font-size='10' fill='#6b6b70'>273</text>
 <rect x='170' y='335.0' width='301.9' height='10' fill='#3a6fd8'/>
 <text x='476.9' y='344.0' font-size='10' fill='#6b6b70'>351</text>
-<rect x='170' y='346.0' width='737.9' height='10' fill='#1d3f8a'/>
-<text x='912.9' y='355.0' font-size='10' fill='#6b6b70'>858</text>
+<rect x='170' y='346.0' width='771.4' height='10' fill='#1d3f8a'/>
+<text x='946.4' y='355.0' font-size='10' fill='#6b6b70'>897</text>
 <text x='158' y='398.0' font-size='14' fill='#1d1d1f' text-anchor='end'>glibc malloc</text>
 <rect x='170' y='371.0' width='33.5' height='10' fill='#c7d7e8'/>
 <text x='208.5' y='380.0' font-size='10' fill='#6b6b70'>39</text>
@@ -76,8 +76,8 @@
 <text x='275.6' y='391.0' font-size='10' fill='#6b6b70'>117</text>
 <rect x='170' y='393.0' width='134.2' height='10' fill='#3a6fd8'/>
 <text x='309.2' y='402.0' font-size='10' fill='#6b6b70'>156</text>
-<rect x='170' y='404.0' width='637.3' height='10' fill='#1d3f8a'/>
-<text x='812.3' y='413.0' font-size='10' fill='#6b6b70'>741</text>
+<rect x='170' y='404.0' width='805.0' height='10' fill='#1d3f8a'/>
+<text x='980.0' y='413.0' font-size='10' fill='#6b6b70'>936</text>
 <rect x='170' y='477' width='12' height='12' fill='#c7d7e8'/>
 <text x='187' y='488' font-size='12' fill='#1d1d1f'>p50</text>
 <rect x='235' y='477' width='12' height='12' fill='#7fa6cc'/>

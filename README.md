@@ -68,18 +68,22 @@ Measured against the alternatives (see below); the review tracks each one with a
 - **Size-class rounding.** Good fit can split a larger block than needed, and a request can still fail while
   a block of its size is free behind another in its class list (rare: 1 in 17,000 failures in `mcu_queue`). There is no small-object fast path: on plain malloc/free dlmalloc is
   about 2x faster and glibc about 4x (glibc uses its own heap and thread cache).
-- **Large default control structure.** 6,288 B on 64-bit, sized for 4 GiB blocks: on the 70 KiB arena
-  below usable capacity is ~88% vs ~95% for rlsf. Small heaps should set `MEMOMAN_MAX_BLOCK_LOG2` (and
-  `MEMOMAN_SL_LOG2=4`): at 2^17 the control structure is 1,368 B and capacity 95% (REVIEW G2).
-- **Aligned allocation wastes memory.** Alignments above 16 B pad inside the block, up to the alignment
-  minus 16 bytes per allocation.
+- **Large default control structure.** 6,288 B on 64-bit, sized for 4 GiB blocks: on a 70 KiB arena that
+  leaves ~88% usable. Small heaps should set `MEMOMAN_MAX_BLOCK_LOG2` (and `MEMOMAN_SL_LOG2=4`), as the
+  charts below do: at 2^17 the control structure is 1,368 B and ~95% is usable (REVIEW G2).
+- **Alignment costs memory.** Blocks step by 16 B on 64-bit, so small records use more than with 8 B steps
+  (`doc_store`: 1.26 bytes consumed per byte requested; 1.18 with `MEMOMAN_ALIGN=8`).
+  Alignments above 16 B pad inside the block, up to the alignment minus 16 bytes per allocation.
+- **32 B alignment is slower than rlsf** with 16 classes per tier (~110 vs ~102 ticks; level with 32 classes).
 - **Code size** is larger than rlsf, o1heap and umm_malloc (REVIEW G3).
 
 ## Measured Performance
 
 Cost of one free + allocate pair at steady state on a 70 KiB arena (up to 256 live blocks), for ten
 request-size ranges. Lower is better; each violin is the spread of 2,000 batch means, the tick is the median.
-The methodology follows [rlsf](https://github.com/yvt/rlsf)'s benchmark (`bench/stress.c`).
+The methodology follows [rlsf](https://github.com/yvt/rlsf)'s benchmark (`bench/stress.c`). Each allocator
+runs in a configuration sized for this arena: rlsf as `Tlsf<u16, u16, 12, 16>` (its own benchmark's), memoman
+with the matching layout (`MEMOMAN_MAX_BLOCK_LOG2=17`, `MEMOMAN_SL_LOG2=4`; `MEMOMAN_CFLAGS=` for the default).
 
 **Plain malloc/free** (natural alignment):
 
@@ -95,7 +99,7 @@ requests are plain `mm_malloc` for memoman; 32 B ones pad inside the block:
 ![Cost per free + allocate pair at 8, 16 and 32 B alignment](docs/bench/align.svg)
 
 **Usable capacity:** random sizes allocated into a fresh 70 KiB arena until the first failure. The control
-structure and per-block overhead count against the allocator. memoman uses its default (4 GiB) layout here:
+structure and per-block overhead count against the allocator:
 
 ![Percent of the arena handed out before the first failed allocation, per request-size range](docs/bench/capacity.svg)
 

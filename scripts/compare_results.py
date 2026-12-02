@@ -4,7 +4,7 @@
 
 Footprint, failure counts, heap shapes, realloc in-place rates and the like
 are exact for a given allocator build, so any difference is a real change.
-Timing (latency, throughput, elapsed time, timer calibration) and the
+Timing (latency, throughput, elapsed time, timer calibration, the comparison's `timing`) and the
 multi_heap thread scenarios (racy until REVIEW.md #3) are ignored.
 
 Each input is either a run file from scripts/run_examples.sh (first line run
@@ -18,7 +18,7 @@ Exit status: 0 always (changes are reported, not judged).
 import json
 import sys
 
-IGNORED_KEYS = {"ticks_per_ns", "timer_overhead", "elapsed_s", "timer", "ops_per_s", "heap_rounds"}
+IGNORED_KEYS = {"ticks_per_ns", "timer_overhead", "elapsed_s", "timer", "ops_per_s", "heap_rounds", "timing"}
 IGNORED_PREFIXES = ("multi_heap.threads",)
 
 

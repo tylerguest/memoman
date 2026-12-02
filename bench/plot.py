@@ -288,9 +288,36 @@ def tail_svg(data):
     return grouped_bars_svg(rows, [n for _, n in qs], colors, "TSC ticks per allocate call (lower is better)", notes)
 
 
+def mean_median(ranges):
+    return round(sum(r["median"] for r in ranges) / len(ranges), 1)
+
+
+def timing(d):
+    """Per allocator: mean of the range medians (plain, mixed, per alignment) and allocate tails, in ticks.
+    Noisy on shared runners, so the dashboard compares memoman with rlsf from the same run."""
+    out = {}
+    def load(mode):
+        path = os.path.join(d, f"stress_{mode}.json")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return json.load(f)["allocators"]
+    for mode in ("natural", "mixed"):
+        for a in load(mode):
+            out.setdefault(a["name"], {})[mode] = mean_median(a["ranges"])
+    for a in load("align"):
+        for b in a["by_align"]:
+            out.setdefault(a["name"], {})[f"align{b['align']}"] = mean_median(b["ranges"])
+    for a in load("tail"):
+        t = out.setdefault(a["name"], {})
+        t["alloc_p99"], t["alloc_p999"] = a["tail"]["alloc"]["p99"], a["tail"]["alloc"]["p999"]
+    return out
+
+
 def bench_metrics(d):
-    """Deterministic comparison metrics as one example-style JSON line for the dashboard."""
-    out = {"example": "bench"}
+    """Comparison metrics as one example-style JSON line for the dashboard. Everything but `timing` is
+    deterministic per compiler (scripts/compare_results.py diffs it; it ignores `timing`)."""
+    out = {"example": "bench", "memoman_flags": os.environ.get("MEMOMAN_CFLAGS", "")}
     path = os.path.join(d, "codesize.json")
     if os.path.exists(path):
         with open(path) as f:
@@ -306,6 +333,7 @@ def bench_metrics(d):
         out["control_bytes"] = {a["name"]: a["control_bytes"] for a in cap["allocators"]}
         out["fill_pct"] = {a["name"]: {f"{c['min']}-{c['max']}": c["fill_pct"] for c in a["capacity"]}
                            for a in cap["allocators"]}
+    out["timing"] = timing(d)
     return out
 
 

@@ -19,7 +19,8 @@
 #   CPU=N        CPU to pin the timing run to (default 2; empty = no pinning)
 #   BATCHES=N    timed batches per size range (default 2000)
 #   OUT=dir      output directory, relative to the caller (default docs/bench)
-#   MEMOMAN_CFLAGS=...  extra flags for memoman, e.g. a layout option from src/memoman.c
+#   MEMOMAN_CFLAGS=...  memoman's layout (src/memoman.c). Default: max block 2^17 and 16 classes per tier,
+#                matching rlsf's Tlsf<u16, u16, 12, 16> here; MEMOMAN_CFLAGS= (empty) is the default layout
 set -euo pipefail
 
 # OUT is relative to the caller's directory; everything else to bench/.
@@ -45,7 +46,8 @@ memoman_version=$(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo u
 
 # Each allocator once: name -> extra cflags, and name -> adapter + allocator sources.
 declare -A FLAGS SRCS
-FLAGS[memoman]="-std=c99 -I$ROOT/src -DBENCH_MEMOMAN_VERSION=\"$memoman_version\" ${MEMOMAN_CFLAGS:-}"
+export MEMOMAN_CFLAGS=${MEMOMAN_CFLAGS--DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4}
+FLAGS[memoman]="-std=c99 -I$ROOT/src -DBENCH_MEMOMAN_VERSION=\"$memoman_version\" $MEMOMAN_CFLAGS"
 SRCS[memoman]="adapters/memoman.c $ROOT/src/memoman.c"
 FLAGS[tlsf]="-I$TP/tlsf"
 SRCS[tlsf]="adapters/tlsf.c $TP/tlsf/tlsf.c"
