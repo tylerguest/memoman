@@ -10,13 +10,13 @@
   :root {
     --bg: #fbfbfa; --fg: #1d1d1f; --muted: #6b6b70; --line: #e4e4e2; --card: #ffffff;
     --ok: #1f8a4c; --bad: #c4352b; --warn: #b7791f;
-    --c1: #2f6fde; --c2: #d9622b; --c3: #2a9d8f; --c4: #8e5bd0;
+    --c1: #2f6fde; --c2: #d9622b; --c3: #2a9d8f; --c4: #8e5bd0; --c5: #b8860b;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #141416; --fg: #ececef; --muted: #9a9aa2; --line: #2c2c31; --card: #1c1c20;
       --ok: #4cc283; --bad: #ef6b5f; --warn: #e0a84a;
-      --c1: #6c9cf0; --c2: #f08a57; --c3: #4fc1b3; --c4: #b18cec;
+      --c1: #6c9cf0; --c2: #f08a57; --c3: #4fc1b3; --c4: #b18cec; --c5: #e0b84a;
     }
   }
   * { box-sizing: border-box; }
@@ -85,12 +85,22 @@
       <div class="card"><h3>Bytes consumed per byte requested</h3><p>doc_store: free bytes lost per byte requested (sampled; headers, rounding, whole-block fits)</p><div class="chart"><canvas id="consumed"></canvas></div></div>
     </div>
 
-    <h2>Against the competition (stable)</h2>
-    <p class="sub">From <code>make bench-compare</code> (REVIEW.md scorecard). Deterministic per compiler; memoman solid, rlsf dashed.</p>
+    <h2>Against rlsf (stable)</h2>
+    <p class="sub">From <code>make bench-compare</code> (REVIEW.md scorecard). Deterministic per compiler; memoman solid, rlsf dashed.
+      memoman layout: <code id="mm_flags">default</code>, chosen to match rlsf's <code>Tlsf&lt;u16, u16, 12, 16&gt;</code> (both size classes for ~128 KiB blocks).</p>
     <div class="grid">
-      <div class="card"><h3>Code size (bytes)</h3><p>linked for init + allocate + free, -O2 (G3 target ≤ 1,600)</p><div class="chart"><canvas id="cmp_code"></canvas></div></div>
-      <div class="card"><h3>Control structure (bytes)</h3><p>64-bit, inside the arena (G2 target ≤ 2 KiB in a small-pool config)</p><div class="chart"><canvas id="cmp_ctl"></canvas></div></div>
+      <div class="card"><h3>Code size, x86-64 (bytes)</h3><p>linked for init + allocate + free, -O2 (G3 target ≤ 1,600)</p><div class="chart"><canvas id="cmp_code"></canvas></div></div>
+      <div class="card"><h3>Code size, wasm32 (bytes)</h3><p>the same on wasm32 with a static libc (G3 target ≤ 1,600)</p><div class="chart"><canvas id="cmp_code_wasm"></canvas></div></div>
+      <div class="card"><h3>Control structure (bytes)</h3><p>64-bit, inside the arena (G2 target ≤ 2 KiB)</p><div class="chart"><canvas id="cmp_ctl"></canvas></div></div>
       <div class="card"><h3>Usable capacity (%)</h3><p>70 KiB arena filled before the first failure, per request size (G2 target ≥ 94)</p><div class="chart"><canvas id="cmp_fill"></canvas></div></div>
+    </div>
+
+    <h2>Speed against rlsf (same run)</h2>
+    <p class="sub">Runner timings move between runs, but memoman and rlsf are timed in the same job, so their ratio is
+      steadier than either number. Below 1.0, memoman is faster.</p>
+    <div class="grid">
+      <div class="card"><h3>Pair cost, memoman / rlsf</h3><p>free + allocate pair, mean of the 10 range medians: plain, mixed alignment (G1), and every request at 8 / 16 / 32 B</p><div class="chart"><canvas id="cmp_speed"></canvas></div></div>
+      <div class="card"><h3>Single allocate call tails (ticks)</h3><p>p99 and p99.9 during churn (G4 target p99.9 ≤ rlsf); TSC steps make these coarse</p><div class="chart"><canvas id="cmp_tail"></canvas></div></div>
     </div>
 
     <h2>Latency (noisy on shared runners)</h2>
@@ -106,7 +116,7 @@
 <script>
 "use strict";
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const COLORS = ["--c1", "--c2", "--c3", "--c4"].map(css);
+const COLORS = ["--c1", "--c2", "--c3", "--c4", "--c5"].map(css);
 const charts = [];
 let runs = [];
 
@@ -266,11 +276,25 @@ function render(branch) {
     { label: "rlsf", value: bench(`${key}.rlsf`), color: 1, dash: true },
   ];
   lineChart("cmp_code", vs("code_bytes"));
+  lineChart("cmp_code_wasm", vs("code_bytes_wasm"));
   lineChart("cmp_ctl", vs("control_bytes"));
   lineChart("cmp_fill", ["128-255", "256-1023", "1024-4095"].flatMap((range, i) => [
     { label: `memoman ${range} B`, value: bench(`fill_pct.memoman.${range}`), color: i },
     { label: `rlsf ${range} B`, value: bench(`fill_pct.rlsf.${range}`), color: i, dash: true },
   ]), { max: 100, zero: false });
+  const ratio = (key) => (r) => {
+    const t = get(ex(r, "bench"), "timing");
+    const m = get(t, `memoman.${key}`), l = get(t, `rlsf.${key}`);
+    return m != null && l ? Math.round((m / l) * 1000) / 1000 : null;
+  };
+  lineChart("cmp_speed", [["natural", "plain"], ["mixed", "mixed"], ["align8", "8 B"], ["align16", "16 B"], ["align32", "32 B"]]
+    .map(([key, name]) => ({ label: name, value: ratio(key) })), { zero: false });
+  lineChart("cmp_tail", ["alloc_p99", "alloc_p999"].flatMap((key, i) => [
+    { label: `memoman ${key.slice(6)}`, value: bench(`timing.memoman.${key}`), color: i },
+    { label: `rlsf ${key.slice(6)}`, value: bench(`timing.rlsf.${key}`), color: i, dash: true },
+  ]));
+  const flags = runs.length ? get(ex(runs[runs.length - 1], "bench"), "memoman_flags") : null;
+  document.getElementById("mm_flags").textContent = flags || "default";
 
   const p99 = (name, op) => (r) => { const e = ex(r, name); return toNs(e, get(e, `${op}.p99`)); };
   lineChart("fl_lat", ["malloc", "free", "realloc", "memalign64"].map((op) => ({ label: op, value: p99("frame_loop", op) })));
