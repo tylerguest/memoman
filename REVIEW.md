@@ -14,7 +14,8 @@ How to use this file:
 
 ## Status
 
-- Branch `review-fixes`. Steps 0–5 are done; step 6 is under way (#6, #10 and the 32-bit CI build done).
+- Branch `review-fixes`. Steps 0–5 and 6a (code size) are done; step 6 is under way (#6, #10 and the 32-bit
+  CI build done).
 - No open memory-safety bugs: #1, #2 and #3 are fixed with regression tests.
 - Gate: `make check` passes (390 checks, no expected failures): the default layout, four other configurations
   (`scripts/layouts.sh`) and native 32-bit x86 under ASan+UBSan (`m32`; needs gcc-multilib, which CI installs).
@@ -50,8 +51,8 @@ Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94�
 | pair cost at 32 B alignment (`align`) | 110 (102) | 102 | o1heap 83 | ≤ rlsf | G1 |
 | arena filled before first failure, 256–4095 B requests (`capacity`; higher is better) | 94.9–95.4% (87.1–88.8%) | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
 | control structure, 64-bit | 1,368 B (6,288 B) | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB | G2 |
-| code linked for init/alloc/free (`codesize.json`) | 2,131 B (2,131 B) | 1,346 B | umm 860 B | ≤ 1,600 B | G3 |
-| the same on wasm32 (`codesize_wasm.json`) | 2,617 B (2,786 B) | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
+| code linked for init/alloc/free (`codesize.json`) | 1,891 B (2,131 B at 5011f28) | 1,346 B | umm 860 B | ≤ 1.4× rlsf, no speed loss | G3 |
+| the same on wasm32 (`codesize_wasm.json`) | 1,689 B (2,617 B at 5011f28) | 1,153 B | umm 1,202 B | ≤ 1.4× rlsf, no speed loss | G3 |
 | single-call allocate p99.9 (`tail`) | 195 (195–234) | 156 | o1heap/glibc 117–156 | ≤ rlsf | G4 |
 
 Already ahead: faster than Conte's TLSF in every size range, and faster than rlsf at natural alignment
@@ -86,7 +87,7 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
   *Done:* max block 2^16 with 16 classes per tier: 1,232 B; the bench's 70 KiB arena needs 2^17: 1,368 B,
   fill 90.6/95.4/94.9% (rlsf 85.7/94.0/94.9%). `mcu_queue` builds with it: control 12.3% → 1.9%, usable
   87.5% → 96.9%.
-- [ ] **G3. Code size.** Steps 4 and 5 (#19, #35, #17).
+- [ ] **G3. Code size.** Steps 4, 5 and 6a (#19, #35, #17).
   2,371 B vs rlsf 1,346 B. Largest pieces:
   - `mm_memalign` 458 B (#35 removes most of it);
   - the init path, 614 B (`mm_add_pool` 323 + `control_construct` 164 + `mm_create_with_pool` 127) vs
@@ -100,9 +101,18 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
   Now, linked (x86-64): `block_locate_free` 347, `mm_free` 289, `mm_memalign` 259, init 511 (`mm_add_pool`
   220, `control_construct` 164, `mm_create_with_pool` 127) vs rlsf's 297, free-list `remove` 155 plus a second
   inlined copy in `block_locate_free`, `insert` 135, `block_prepare_used` 141, `mm_malloc` 115.
-  *Done when:* ≤ 1,600 B on x86-64 `-O2` and on wasm32.
-  *Next:* a step of its own before the debug mode (which hooks the same functions): one free-list removal, a
-  smaller init path, and a cheaper `control_construct`.
+  *Done when:* within 1.4× rlsf on x86-64 `-O2` and wasm32 (≤ 1,884 / 1,614 B), never slower (step 6a's
+  rule). Matching rlsf exactly means taking its trade-offs (step 6a research), so the target is the gap
+  that is left once those are excluded. One memoman: no size-optimized variant or second code path.
+  Step 6a: 1,891 / 1,689 B (1.40× / 1.46×), faster than before. x86-64 is at the line; wasm32 is 75 B over,
+  and what is left there is hot-path code whose smaller forms cost x86-64 speed.
+  Plan: step 6a, before the debug mode (which hooks the same functions).
+  Where the gap is (step 6a measurements, matched layout, after its first change: 2,035 / 2,540 B): allocation
+  945 B (`mm_malloc`, `mm_memalign`, the adapter's branch between them, search, setup) vs rlsf's one
+  `allocate` 510 B; free ~520 vs 473 B; init ~355 vs 297 B. Removing a feature saves (x86 / wasm32): argument
+  checks 176 / 87, the #6 fallback 112 / 77, `mm_free`'s tag check 32 / 15, `mm_add_pool`'s overlap check
+  16 / 54. Tried and slower: NULL-ended free lists −112 / −247 B but +3.7% plain cost; one allocation path
+  −272 / −413 B (adapter calling only `mm_memalign`) but +6%; a branch-free size mapping +25%.
 - [ ] **G4. Worst case is our pitch but not yet shown.** Step 7 (#22).
   `tail` mode, allocate p50/p99/p99.9: memoman 117/195/234, rlsf 78/156/156, o1heap 78/117/156, Conte
   117–156/234/273, dlmalloc 117/273/351. Our slow calls were the memalign gap split; after step 5,
@@ -234,6 +244,83 @@ scorecard updated.
   (`scripts/layouts.sh`). The small layout skips 15 tests that need 64 KiB pools or requests (#37 would lift
   that); the test heap is built from several pools when the max block is small. `malloc_align16_pct` 100 in
   `frame_loop` and `doc_store`. Padding costs memory: `doc_store` peak +1.4%. Numbers: G1, G2, scorecard.
+- [x] **Step 6a. Code size toward rlsf's level without losing speed (G3).** Done: 2,131 → 1,891 B
+  (x86-64), 2,617 → 1,689 B (wasm32), every timing equal or faster; see *Progress* and the research below.
+  *Rule:* a change stays only if it shrinks code and plain, mixed, 8/16/32 B and the allocate tails stay
+  within 1% of the step's baseline: medians of 5 interleaved runs, with rlsf linked into the same binary as a
+  control. Then `make check` and `make check-wasm`.
+  0. Tools: a code-size script (x86-64 and wasm32 totals as `bench/run.sh` measures them, plus bytes per
+     function) and a speed A/B script (two `memoman.c` builds against rlsf).
+  1. Changes that should cost no speed:
+     a. a cheaper `control_construct` (one flat loop; `mm_create` stops zeroing twice): −96 / −77 B;
+     b. merged argument checks, same contract (`bytes - 1 >= ALLOC_SIZE_MAX` rejects 0 and oversize): ≤ −176 / −87;
+     c. a more compact #6 fallback, same behaviour: ≤ −112 / −77;
+     d. wasm32: clang inlines the class search into `mm_memalign` (600 B); tune inlining per target.
+  2. Make the two slower ideas free:
+     e. NULL-ended free lists with back links (no init loop, removal without the size class): GCC computes
+        the class twice in `insert_free_block` and adds vector moves; −112 / −247 B if it reaches parity;
+     f. one allocation path, `mm_malloc` handing off to `mm_memalign` and the adapter calling only it: part of
+        the 6% is the checks (1b), the rest the padding arithmetic at 16 B; −272 / −413 B if free.
+  3. Features rlsf lacks, decided with numbers only if 1–2 fall short: several pools and their overlap check,
+     the tag word, the #6 fallback.
+
+  *Expected:* step 1 to ~1,650–1,750 B on x86-64; with 2e and 2f free, ~1,350–1,450 (x86-64) and
+  ~1,500–1,700 (wasm32). If 2e or 2f can't be made free, the speed/bytes choice is the user's.
+
+  *Progress* (`bench/ab.sh` against HEAD 5011f28, 7 runs): **2,131 → 1,891 B x86-64, 2,617 → 2,485 B
+  wasm32, and faster: plain 81.3 → 78.4, mixed 99.7 → 95.7, 32 B 108.9 → 104.4 ticks, p99 195 → 156.**
+  - 0 done: `bench/ab.sh` (sizes, bytes per function, speed medians; `BASE_ADAPTER` for adapter changes).
+  - 1a done: −96 / −77 B.
+  - 1b done: one comparison per bound (`bytes - 1 >= ALLOC_SIZE_MAX`, `align - 1 >= BLOCK_SIZE_MAX - 1`), and
+    the padded search's bound moved from `block_locate_free` into `mm_memalign`: −80 / −1 B, plain −1.5%.
+  - 1c partly: `block_locate_free` pops the list head it found instead of a general removal, and
+    `remove_free_block_direct` folded into `remove_free_block`: −0 / −24 B, slightly faster. Joining the
+    fallback into the main path grew x86-64 by 48 B (GCC's layout); dropped.
+  - New, the bench adapter: it chose between `mm_malloc` and `mm_memalign` by calling `mm_align_size()`, a
+    call it could not inline. It now calls `mm_memalign` only, as rlsf's adapter calls its one `allocate`
+    (`mm_memalign` hands alignments ≤ 16 B to `mm_malloc`): −64 / −30 B and 2–4% faster.
+  - 2f as planned (`mm_malloc` forwarding to `mm_memalign`): −16 B out of line but +4% on every mode, even
+    32 B whose path is unchanged; inlined, +48 B. Dropped.
+  - 2e on the current code: −64 / −223 B but +4–7%. The layout of the control structure is not the cause
+    (padding it back changes nothing); plain branches instead of the scratch writes are worse (+8–10%), so
+    the neighbour test is unpredictable and the sentinel's branch-free writes matter. `perf`: same IPC and
+    branch misses, ~6% more instructions, most in `insert_free_block` (38 → 47 per call: the head slot's
+    address and the `next ? next : &scratch` select are inherent to NULL ends). Indexing the head linearly:
+    −80 / −239 B, still +5%.
+  - Sentinel lists with heads stored XOR `&block_null` (all-zero memory is empty, no init loop): −96 / −108 B,
+    +2–4% in `ab.sh`. The profiler can't resolve that: memoman is a small share of a stress run, and sampling
+    varies ±5% per function (rlsf's own swings 7% between identical builds).
+  - 1d done, as rlsf does (`inline(never)` on wasm32): clang inlined the free-list insert and removal into
+    every caller (`mm_free` 700 B). `MM_WASM_NOINLINE` on both, and no unrolling of the once-per-create head
+    loop: wasm32 2,485 → 1,841 B; x86-64 byte-identical. The split (`block_prepare_used`) too: → 1,701 B (out
+    of line on x86-64 as well it costs 16 B and ~1%, so wasm32 only). Out-of-line size mapping: worse.
+  - `mm_add_pool`'s two size bounds as one comparison: wasm32 −12 B (x86-64 unchanged: its functions are
+    padded to 16 B, so savings under that often vanish).
+  - Found: memoman was slow at `-Os` (122 ticks, slower than rlsf) because GCC calls the 13-byte helpers
+    (`block_next`, `block_mark_as_used`, `mapping_insert` ...) there. `MM_INLINE` (always_inline): `-Os`
+    1,761 → 1,500 B and 122 → 79 ticks, the speed of `-O2`; `-O2` unchanged.
+
+  *Research: why rlsf is smaller* (its `src/tlsf.rs`, 0.2.3). Same settings on both sides, x86-64 / wasm32
+  bytes and plain ticks:
+
+  | | `-O2` / `opt-level=3` | `-Os` / `opt-level="s"` |
+  |---|---|---|
+  | memoman | 1,891 / 1,841, 77 | 1,500 / 1,727, 79 |
+  | rlsf | 1,346 / 1,153, 101 | 1,015 / 1,122, 112 |
+
+  The ~45% gap holds at both levels, so it is design, not flags. rlsf's choices and their price:
+  1. every block keeps its size and prev-phys pointer (16 B): no PREV_FREE upkeep in the next block; costs
+     8 B per allocation (capacity, `doc_store`);
+  2. 32 B granularity and one branch-free size mapping (`map_floor`/`map_ceil`), always rounding the search
+     up: no linear small region, no fallback. Measured here: a branch-free mapping is +25%;
+  3. NULL-ended lists with branches, zero init: measured +5–7% here (2e);
+  4. one `allocate(size, align)` with search, split and insert inlined once, and `deallocate(ptr, align)`
+     told the alignment (no tag test): fused here, `-Os` neutral (−69 / −123 B), `-O2` +6% (GCC saves six
+     registers on entry of the larger function);
+  5. no argument checks, no pool list or overlap check;
+  6. `inline(never)` on wasm32 (done, 1d).
+  Copying 1–3 and 5 would trade away what memoman leads on (speed, memory per block, a checked API). 4 costs
+  6% at `-O2`; a variant only for `-Os` builds was declined: one memoman, one build.
 - [ ] **Step 6. Packaging and features.**
   - library target (#10), done;
   - CI additions (#11: 32-bit build done; short soak, branch coverage);

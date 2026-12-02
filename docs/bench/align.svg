@@ -14,54 +14,54 @@
 <line x1='170' y1='345' x2='1030' y2='345' stroke='#1d1d1f'/>
 <text x='600.0' y='385' font-size='13' fill='#1d1d1f' text-anchor='middle'>TSC ticks per free + allocate pair (lower is better)</text>
 <text x='158' y='44.5' font-size='14' fill='#1d1d1f' text-anchor='end' font-weight='700'>memoman</text>
-<rect x='170' y='23.0' width='350.5' height='10' fill='#7fb03b'/>
-<text x='525.5' y='32.0' font-size='10' fill='#6b6b70'>82</text>
-<rect x='170' y='34.0' width='352.2' height='10' fill='#2a9fbf'/>
-<text x='527.2' y='43.0' font-size='10' fill='#6b6b70'>82</text>
-<rect x='170' y='45.0' width='475.1' height='10' fill='#6c55d1'/>
-<text x='650.1' y='54.0' font-size='10' fill='#6b6b70'>110</text>
+<rect x='170' y='23.0' width='343.1' height='10' fill='#7fb03b'/>
+<text x='518.1' y='32.0' font-size='10' fill='#6b6b70'>80</text>
+<rect x='170' y='34.0' width='337.1' height='10' fill='#2a9fbf'/>
+<text x='512.1' y='43.0' font-size='10' fill='#6b6b70'>78</text>
+<rect x='170' y='45.0' width='449.4' height='10' fill='#6c55d1'/>
+<text x='624.4' y='54.0' font-size='10' fill='#6b6b70'>104</text>
 <text x='158' y='91.5' font-size='14' fill='#1d1d1f' text-anchor='end'>Conte TLSF</text>
-<rect x='170' y='70.0' width='394.3' height='10' fill='#7fb03b'/>
-<text x='569.3' y='79.0' font-size='10' fill='#6b6b70'>92</text>
-<rect x='170' y='81.0' width='682.4' height='10' fill='#2a9fbf'/>
-<text x='857.4' y='90.0' font-size='10' fill='#6b6b70'>159</text>
-<rect x='170' y='92.0' width='723.3' height='10' fill='#6c55d1'/>
-<text x='898.3' y='101.0' font-size='10' fill='#6b6b70'>168</text>
+<rect x='170' y='70.0' width='389.1' height='10' fill='#7fb03b'/>
+<text x='564.1' y='79.0' font-size='10' fill='#6b6b70'>90</text>
+<rect x='170' y='81.0' width='674.7' height='10' fill='#2a9fbf'/>
+<text x='849.7' y='90.0' font-size='10' fill='#6b6b70'>157</text>
+<rect x='170' y='92.0' width='711.6' height='10' fill='#6c55d1'/>
+<text x='886.6' y='101.0' font-size='10' fill='#6b6b70'>166</text>
 <text x='158' y='138.5' font-size='14' fill='#1d1d1f' text-anchor='end'>rlsf</text>
-<rect x='170' y='117.0' width='445.0' height='10' fill='#7fb03b'/>
-<text x='620.0' y='126.0' font-size='10' fill='#6b6b70'>104</text>
-<rect x='170' y='128.0' width='442.9' height='10' fill='#2a9fbf'/>
-<text x='617.9' y='137.0' font-size='10' fill='#6b6b70'>103</text>
-<rect x='170' y='139.0' width='439.0' height='10' fill='#6c55d1'/>
-<text x='614.0' y='148.0' font-size='10' fill='#6b6b70'>102</text>
+<rect x='170' y='117.0' width='442.5' height='10' fill='#7fb03b'/>
+<text x='617.5' y='126.0' font-size='10' fill='#6b6b70'>103</text>
+<rect x='170' y='128.0' width='439.5' height='10' fill='#2a9fbf'/>
+<text x='614.5' y='137.0' font-size='10' fill='#6b6b70'>102</text>
+<rect x='170' y='139.0' width='435.6' height='10' fill='#6c55d1'/>
+<text x='610.6' y='148.0' font-size='10' fill='#6b6b70'>101</text>
 <text x='158' y='185.5' font-size='14' fill='#1d1d1f' text-anchor='end'>o1heap *</text>
-<rect x='170' y='164.0' width='350.5' height='10' fill='#7fb03b'/>
-<text x='525.5' y='173.0' font-size='10' fill='#6b6b70'>82</text>
+<rect x='170' y='164.0' width='352.6' height='10' fill='#7fb03b'/>
+<text x='527.6' y='173.0' font-size='10' fill='#6b6b70'>82</text>
 <rect x='170' y='175.0' width='350.0' height='10' fill='#2a9fbf'/>
 <text x='525.0' y='184.0' font-size='10' fill='#6b6b70'>81</text>
-<rect x='170' y='186.0' width='351.3' height='10' fill='#6c55d1'/>
-<text x='526.3' y='195.0' font-size='10' fill='#6b6b70'>82</text>
+<rect x='170' y='186.0' width='350.9' height='10' fill='#6c55d1'/>
+<text x='525.9' y='195.0' font-size='10' fill='#6b6b70'>82</text>
 <text x='158' y='232.5' font-size='14' fill='#1d1d1f' text-anchor='end'>umm_malloc *</text>
-<rect x='170' y='211.0' width='714.2' height='10' fill='#7fb03b'/>
-<text x='889.2' y='220.0' font-size='10' fill='#6b6b70'>166</text>
-<rect x='170' y='222.0' width='720.2' height='10' fill='#2a9fbf'/>
-<text x='895.2' y='231.0' font-size='10' fill='#6b6b70'>168</text>
-<rect x='170' y='233.0' width='720.2' height='10' fill='#6c55d1'/>
-<text x='895.2' y='242.0' font-size='10' fill='#6b6b70'>168</text>
+<rect x='170' y='211.0' width='706.1' height='10' fill='#7fb03b'/>
+<text x='881.1' y='220.0' font-size='10' fill='#6b6b70'>164</text>
+<rect x='170' y='222.0' width='713.8' height='10' fill='#2a9fbf'/>
+<text x='888.8' y='231.0' font-size='10' fill='#6b6b70'>166</text>
+<rect x='170' y='233.0' width='712.5' height='10' fill='#6c55d1'/>
+<text x='887.5' y='242.0' font-size='10' fill='#6b6b70'>166</text>
 <text x='158' y='279.5' font-size='14' fill='#1d1d1f' text-anchor='end'>dlmalloc</text>
-<rect x='170' y='258.0' width='156.5' height='10' fill='#7fb03b'/>
-<text x='331.5' y='267.0' font-size='10' fill='#6b6b70'>36</text>
+<rect x='170' y='258.0' width='155.2' height='10' fill='#7fb03b'/>
+<text x='330.2' y='267.0' font-size='10' fill='#6b6b70'>36</text>
 <rect x='170' y='269.0' width='156.1' height='10' fill='#2a9fbf'/>
 <text x='331.1' y='278.0' font-size='10' fill='#6b6b70'>36</text>
-<rect x='170' y='280.0' width='446.8' height='10' fill='#6c55d1'/>
-<text x='621.8' y='289.0' font-size='10' fill='#6b6b70'>104</text>
+<rect x='170' y='280.0' width='430.4' height='10' fill='#6c55d1'/>
+<text x='605.4' y='289.0' font-size='10' fill='#6b6b70'>100</text>
 <text x='158' y='326.5' font-size='14' fill='#1d1d1f' text-anchor='end'>glibc malloc</text>
-<rect x='170' y='305.0' width='78.7' height='10' fill='#7fb03b'/>
-<text x='253.7' y='314.0' font-size='10' fill='#6b6b70'>18</text>
-<rect x='170' y='316.0' width='89.0' height='10' fill='#2a9fbf'/>
-<text x='264.0' y='325.0' font-size='10' fill='#6b6b70'>21</text>
-<rect x='170' y='327.0' width='647.1' height='10' fill='#6c55d1'/>
-<text x='822.1' y='336.0' font-size='10' fill='#6b6b70'>150</text>
+<rect x='170' y='305.0' width='77.8' height='10' fill='#7fb03b'/>
+<text x='252.8' y='314.0' font-size='10' fill='#6b6b70'>18</text>
+<rect x='170' y='316.0' width='85.6' height='10' fill='#2a9fbf'/>
+<text x='260.6' y='325.0' font-size='10' fill='#6b6b70'>20</text>
+<rect x='170' y='327.0' width='642.9' height='10' fill='#6c55d1'/>
+<text x='817.9' y='336.0' font-size='10' fill='#6b6b70'>150</text>
 <rect x='170' y='400' width='12' height='12' fill='#7fb03b'/>
 <text x='187' y='411' font-size='12' fill='#1d1d1f'>8 B aligned</text>
 <rect x='299' y='400' width='12' height='12' fill='#2a9fbf'/>

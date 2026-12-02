@@ -27,6 +27,9 @@ Breaking changes:
 
 Fixes and improvements:
 
+- Smaller and slightly faster: init + allocate + free link to 1,891 B on x86-64 (was 2,131) and 1,689 B on
+  wasm32 (was 2,617). Small helpers are always inlined, so `-Os` builds are as fast as `-O2` (they ran ~50%
+  slower).
 - No global state. Pools are tracked in a list inside the allocator's own memory, so dropping or
   re-creating an arena without `mm_destroy` is safe, separate instances can be used from separate threads,
   and there is no limit on the number of pools (was 32). `mm_destroy` does nothing.

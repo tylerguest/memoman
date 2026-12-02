@@ -19,6 +19,20 @@
 
 /* C99-compatible compile-time assertions. */
 #define MM_STATIC_ASSERT(cond, name) typedef char mm_static_assert_##name[(cond) ? 1 : -1]
+/* Small helpers are always inlined: at -Os, GCC otherwise calls 13-byte functions on the hot path, which is
+** both larger and slower. */
+#if defined(__GNUC__) || defined(__clang__)
+#define MM_INLINE static inline __attribute__((always_inline))
+#else
+#define MM_INLINE static inline
+#endif
+/* On wasm32, clang inlines the free-list operations and the split into every caller (mm_free alone grew to
+** 700 B); one copy each, as rlsf does there (G3). Native builds are left to the compiler: inlining is faster. */
+#if defined(__wasm__) && (defined(__GNUC__) || defined(__clang__))
+#define MM_WASM_NOINLINE __attribute__((noinline))
+#else
+#define MM_WASM_NOINLINE
+#endif
 
 /*
 ** Block Layout (TLSF 3.1 semantics)
@@ -100,7 +114,7 @@ struct mm_pool {
 #define TLSF_MIN_BLOCK_SIZE BLOCK_ROUND(MM_MIN_FREE_PAYLOAD_BYTES)
 
 /* The block size for a request of `size` bytes (at most ALLOC_SIZE_MAX, so this cannot overflow). */
-static inline size_t align_size(size_t size) {
+MM_INLINE size_t align_size(size_t size) {
   return size < TLSF_MIN_BLOCK_SIZE ? TLSF_MIN_BLOCK_SIZE : BLOCK_ROUND(size);
 }
 
@@ -129,13 +143,13 @@ struct mm_allocator {
 
 /* A pool: its header, then the first block, whose payload is the first aligned address after the header and
 ** the block's size word. `end` is aligned, and the epilogue's size word sits just before it. */
-static inline tlsf_block_t* pool_first_block(mm_pool_t pool) {
+MM_INLINE tlsf_block_t* pool_first_block(mm_pool_t pool) {
   const uintptr_t payload =
     ((uintptr_t)pool + sizeof(struct mm_pool) + BLOCK_HEADER_OVERHEAD + ALIGNMENT - 1) & ~(uintptr_t)(ALIGNMENT - 1);
   return (tlsf_block_t*)(payload - BLOCK_HEADER_OVERHEAD);
 }
 
-static inline tlsf_block_t* pool_epilogue(mm_pool_t pool) {
+MM_INLINE tlsf_block_t* pool_epilogue(mm_pool_t pool) {
   return (tlsf_block_t*)(pool->end - BLOCK_HEADER_OVERHEAD);
 }
 
@@ -165,27 +179,27 @@ MM_STATIC_ASSERT(sizeof(unsigned int) == 4, bit_scans_assume_32_bit_int);
 ** MEMOMAN_NO_BUILTINS, get portable C (tested as its own configuration in `make check`).
 */
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(MEMOMAN_NO_BUILTINS)
-static inline int ffs_u32(unsigned int w) { return w ? __builtin_ctz(w) : -1; }
+MM_INLINE int ffs_u32(unsigned int w) { return w ? __builtin_ctz(w) : -1; }
 #if SIZE_MAX > 0xffffffffu
-static inline int fls_sizet(size_t w) { return w ? 63 - __builtin_clzll((unsigned long long)w) : -1; }
+MM_INLINE int fls_sizet(size_t w) { return w ? 63 - __builtin_clzll((unsigned long long)w) : -1; }
 #else
-static inline int fls_sizet(size_t w) { return w ? 31 - __builtin_clz((unsigned int)w) : -1; }
+MM_INLINE int fls_sizet(size_t w) { return w ? 31 - __builtin_clz((unsigned int)w) : -1; }
 #endif
 #elif defined(_MSC_VER) && !defined(MEMOMAN_NO_BUILTINS)
 unsigned char _BitScanForward(unsigned long*, unsigned long);
 #pragma intrinsic(_BitScanForward)
-static inline int ffs_u32(unsigned int w) { unsigned long i; return _BitScanForward(&i, w) ? (int)i : -1; }
+MM_INLINE int ffs_u32(unsigned int w) { unsigned long i; return _BitScanForward(&i, w) ? (int)i : -1; }
 #if SIZE_MAX > 0xffffffffu
 unsigned char _BitScanReverse64(unsigned long*, unsigned long long);
 #pragma intrinsic(_BitScanReverse64)
-static inline int fls_sizet(size_t w) { unsigned long i; return _BitScanReverse64(&i, w) ? (int)i : -1; }
+MM_INLINE int fls_sizet(size_t w) { unsigned long i; return _BitScanReverse64(&i, w) ? (int)i : -1; }
 #else
 unsigned char _BitScanReverse(unsigned long*, unsigned long);
 #pragma intrinsic(_BitScanReverse)
-static inline int fls_sizet(size_t w) { unsigned long i; return _BitScanReverse(&i, w) ? (int)i : -1; }
+MM_INLINE int fls_sizet(size_t w) { unsigned long i; return _BitScanReverse(&i, w) ? (int)i : -1; }
 #endif
 #else
-static inline int fls_u32(unsigned int w) {
+MM_INLINE int fls_u32(unsigned int w) {
   int bit = 31;
   if (!w) return -1;
   if (!(w & 0xffff0000u)) w <<= 16, bit -= 16;
@@ -194,8 +208,8 @@ static inline int fls_u32(unsigned int w) {
   if (!(w & 0xc0000000u)) w <<= 2, bit -= 2;
   return w & 0x80000000u ? bit : bit - 1;
 }
-static inline int ffs_u32(unsigned int w) { return fls_u32(w & (0u - w)); }
-static inline int fls_sizet(size_t w) {
+MM_INLINE int ffs_u32(unsigned int w) { return fls_u32(w & (0u - w)); }
+MM_INLINE int fls_sizet(size_t w) {
 #if SIZE_MAX > 0xffffffffu
   if (w >> 32) return 32 + fls_u32((unsigned int)(w >> 32));
 #endif
@@ -203,44 +217,44 @@ static inline int fls_sizet(size_t w) {
 }
 #endif
 
-static inline size_t block_size(tlsf_block_t* block) {
+MM_INLINE size_t block_size(tlsf_block_t* block) {
   return block->size & TLSF_SIZE_MASK;
 }
 
-static inline int block_is_free(tlsf_block_t* block) {
+MM_INLINE int block_is_free(tlsf_block_t* block) {
   return (block->size & TLSF_BLOCK_FREE) != 0;
 }
 
-static inline int block_is_prev_free(tlsf_block_t* block) {
+MM_INLINE int block_is_prev_free(tlsf_block_t* block) {
   return (block->size & TLSF_PREV_FREE) != 0;
 }
 
-static inline void block_set_size(tlsf_block_t* block, size_t size) {
+MM_INLINE void block_set_size(tlsf_block_t* block, size_t size) {
   size_t flags = block->size & ~TLSF_SIZE_MASK;
   block->size = size | flags;
 }
 
-static inline void block_set_free(tlsf_block_t* block) {
+MM_INLINE void block_set_free(tlsf_block_t* block) {
   block->size |= TLSF_BLOCK_FREE;
 }
 
-static inline void block_set_used(tlsf_block_t* block) {
+MM_INLINE void block_set_used(tlsf_block_t* block) {
   block->size &= ~TLSF_BLOCK_FREE;
 }
 
-static inline void block_set_prev_free(tlsf_block_t* block) {
+MM_INLINE void block_set_prev_free(tlsf_block_t* block) {
   block->size |= TLSF_PREV_FREE;
 }
 
-static inline void block_set_prev_used(tlsf_block_t* block) {
+MM_INLINE void block_set_prev_used(tlsf_block_t* block) {
   block->size &= ~TLSF_PREV_FREE;
 }
 
-static inline tlsf_block_t* block_prev(tlsf_block_t* block) {
+MM_INLINE tlsf_block_t* block_prev(tlsf_block_t* block) {
   return *((tlsf_block_t**)((char*)block - sizeof(tlsf_block_t*)));
 }
 
-static inline void block_set_prev(tlsf_block_t* block, tlsf_block_t* prev) {
+MM_INLINE void block_set_prev(tlsf_block_t* block, tlsf_block_t* prev) {
   *((tlsf_block_t**)((char*)block - sizeof(tlsf_block_t*))) = prev;
 }
 
@@ -249,7 +263,7 @@ static inline void block_set_prev(tlsf_block_t* block, tlsf_block_t* prev) {
 **
 ** `mapping_insert` maps a block size to its bucket; block_locate_free searches from there.
 */
-static inline void mapping_insert(size_t size, int* fli, int* sli) {
+MM_INLINE void mapping_insert(size_t size, int* fli, int* sli) {
   int fl, sl;
   if (size < SMALL_BLOCK_SIZE) {
     fl = 0;
@@ -266,7 +280,9 @@ static inline void mapping_insert(size_t size, int* fli, int* sli) {
 /*
 ** Free list operations.
 */
-static void remove_free_block_direct(mm_t ctrl, tlsf_block_t* block, int fl, int sl) {
+MM_WASM_NOINLINE static void remove_free_block(mm_t ctrl, tlsf_block_t* block) {
+  int fl, sl;
+  mapping_insert(block_size(block), &fl, &sl);
   tlsf_block_t* prev = block->prev_free;
   tlsf_block_t* next = block->next_free;
 
@@ -286,13 +302,7 @@ static void remove_free_block_direct(mm_t ctrl, tlsf_block_t* block, int fl, int
   }
 }
 
-static void remove_free_block(mm_t ctrl, tlsf_block_t* block) {
-  int fl, sl;
-  mapping_insert(block_size(block), &fl, &sl);
-  remove_free_block_direct(ctrl, block, fl, sl);
-}
-
-static void insert_free_block(mm_t ctrl, tlsf_block_t* block) {
+MM_WASM_NOINLINE static void insert_free_block(mm_t ctrl, tlsf_block_t* block) {
   int fl, sl;
   mapping_insert(block_size(block), &fl, &sl);
 
@@ -310,36 +320,36 @@ static void insert_free_block(mm_t ctrl, tlsf_block_t* block) {
   ctrl->fl_bitmap |= (1U << fl);
 }
 
-static inline void* block_to_user(tlsf_block_t* block) {
+MM_INLINE void* block_to_user(tlsf_block_t* block) {
   return (void*)((char*)block + BLOCK_START_OFFSET);
 }
 
 /* An mm_memalign result can sit past the start of its block's payload (padding). The word before it then
 ** holds the block's address tagged with TLSF_BLOCK_FREE, a bit a used block's own size word never has. */
-static inline tlsf_block_t* user_to_block(void* ptr) {
+MM_INLINE tlsf_block_t* user_to_block(void* ptr) {
   const size_t word = *(size_t*)((char*)ptr - BLOCK_HEADER_OVERHEAD);
   if (word & TLSF_BLOCK_FREE) return (tlsf_block_t*)(word & ~TLSF_BLOCK_FREE);
   return (tlsf_block_t*)((char*)ptr - BLOCK_START_OFFSET);
 }
 
 /* Usable bytes from ptr to the end of its block (less than the block when ptr is padded). */
-static inline size_t user_size(tlsf_block_t* block, void* ptr) {
+MM_INLINE size_t user_size(tlsf_block_t* block, void* ptr) {
   return block_size(block) - (size_t)((char*)ptr - (char*)block_to_user(block));
 }
 
 
 
-static inline tlsf_block_t* block_next(tlsf_block_t* block) {
+MM_INLINE tlsf_block_t* block_next(tlsf_block_t* block) {
   return (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + block_size(block));
 }
 
-static inline tlsf_block_t* block_link_next(tlsf_block_t* block) {
+MM_INLINE tlsf_block_t* block_link_next(tlsf_block_t* block) {
   tlsf_block_t* next = block_next(block);
   block_set_prev(next, block);
   return next;
 }
 
-static inline tlsf_block_t* block_absorb(tlsf_block_t* block, tlsf_block_t* next) {
+MM_INLINE tlsf_block_t* block_absorb(tlsf_block_t* block, tlsf_block_t* next) {
   size_t combined = block_size(block) + BLOCK_HEADER_OVERHEAD + block_size(next);
   block_set_size(block, combined);
   block_link_next(block);
@@ -347,35 +357,32 @@ static inline tlsf_block_t* block_absorb(tlsf_block_t* block, tlsf_block_t* next
 }
 
 static void control_construct(mm_t ctrl) {
-  ctrl->block_null.next_free = &ctrl->block_null;
-  ctrl->block_null.prev_free = &ctrl->block_null;
-
-  ctrl->fl_bitmap = 0;
-  memset(ctrl->sl_bitmap, 0, sizeof(ctrl->sl_bitmap));
-  for (int fl = 0; fl < FL_INDEX_COUNT; fl++) {
-    for (int sl = 0; sl < SL_INDEX_COUNT; sl++) {
-      ctrl->blocks[fl][sl] = &ctrl->block_null;
-    }
-  }
+  memset(ctrl, 0, offsetof(struct mm_allocator, blocks));
+  ctrl->block_null.next_free = ctrl->block_null.prev_free = &ctrl->block_null;
+  tlsf_block_t** head = &ctrl->blocks[0][0];
+#if defined(__clang__)
+#pragma clang loop unroll(disable) vectorize(disable) /* runs once per mm_create: keep it small (G3) */
+#endif
+  for (unsigned i = 0; i < FL_INDEX_COUNT * SL_INDEX_COUNT; i++) head[i] = &ctrl->block_null;
 }
 
-static inline void block_mark_as_free(tlsf_block_t* block) {
+MM_INLINE void block_mark_as_free(tlsf_block_t* block) {
   tlsf_block_t* next = block_link_next(block);
   block_set_prev_free(next);
   block_set_free(block);
 }
 
-static inline void block_mark_as_used(tlsf_block_t* block) {
+MM_INLINE void block_mark_as_used(tlsf_block_t* block) {
   tlsf_block_t* next = block_next(block);
   block_set_prev_used(next);
   block_set_used(block);
 }
 
-static inline int block_can_split(tlsf_block_t* block, size_t size) {
+MM_INLINE int block_can_split(tlsf_block_t* block, size_t size) {
   return block_size(block) >= size + BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE;
 }
 
-static inline tlsf_block_t* split_block(tlsf_block_t* block, size_t size) {
+MM_INLINE tlsf_block_t* split_block(tlsf_block_t* block, size_t size) {
   if (!block_can_split(block, size)) return NULL;
 
   size_t block_total_size = block_size(block);
@@ -392,7 +399,7 @@ static inline tlsf_block_t* split_block(tlsf_block_t* block, size_t size) {
   return remainder;
 }
 
-static inline tlsf_block_t* block_merge_prev(mm_t ctrl, tlsf_block_t* block) {
+MM_INLINE tlsf_block_t* block_merge_prev(mm_t ctrl, tlsf_block_t* block) {
   if (block_is_prev_free(block)) {
     tlsf_block_t* prev = block_prev(block);
     remove_free_block(ctrl, prev);
@@ -401,7 +408,7 @@ static inline tlsf_block_t* block_merge_prev(mm_t ctrl, tlsf_block_t* block) {
   return block;
 }
 
-static inline tlsf_block_t* block_merge_next(mm_t ctrl, tlsf_block_t* block) {
+MM_INLINE tlsf_block_t* block_merge_next(mm_t ctrl, tlsf_block_t* block) {
   tlsf_block_t* next = block_next(block);
   if (block_is_free(next)) {
     remove_free_block(ctrl, next);
@@ -429,7 +436,6 @@ static void block_trim_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
 ** class from the first one whose every block fits (the request's own class if linear or starting at `size`,
 ** else the next). If none, the head of the request's own class may still fit (#6). */
 static tlsf_block_t* block_locate_free(mm_t ctrl, size_t size) {
-  if (size >= BLOCK_SIZE_MAX) return NULL; /* mm_memalign's padded search can exceed every class */
   int fl, sl;
   mapping_insert(size, &fl, &sl);
   const int up = fl && (size & (((size_t)1 << (fl + MM_ALIGN_SHIFT - 1)) - 1)); /* not the class's smallest */
@@ -441,11 +447,15 @@ static tlsf_block_t* block_locate_free(mm_t ctrl, size_t size) {
   }
   if (sl_map) block = ctrl->blocks[fl][sl = ffs_u32(sl_map)];
   else if (block_size(block) < size) return NULL; /* an empty list's head is block_null, of size 0 */
-  remove_free_block_direct(ctrl, block, fl, sl);
+  /* The block heads its list: pop it. */
+  tlsf_block_t* const next = block->next_free;
+  ctrl->blocks[fl][sl] = next;
+  next->prev_free = &ctrl->block_null;
+  if (next == &ctrl->block_null && !(ctrl->sl_bitmap[fl] &= ~(1U << sl))) ctrl->fl_bitmap &= ~(1U << fl);
   return block;
 }
 
-static void* block_prepare_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
+MM_WASM_NOINLINE static void* block_prepare_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
   if (block) {
     block_trim_free(ctrl, block, size);
     block_mark_as_used(block);
@@ -467,7 +477,7 @@ static void pool_init_blocks(mm_t ctrl, mm_pool_t pool) {
 
 /* mm_validate compares the free blocks found by walking the pools with those in the free lists: same count
 ** and same sum of these mixed addresses (an order-independent hash of the set). */
-static inline uintptr_t addr_mix(const void* p) {
+MM_INLINE uintptr_t addr_mix(const void* p) {
   uintptr_t x = (uintptr_t)p * (uintptr_t)0x9E3779B97F4A7C15ull;
   return x ^ (x >> 16);
 }
@@ -557,8 +567,9 @@ int mm_check_pool(mm_pool_t pool) {
 mm_t mm_create(void* mem) {
   if (!mem || (uintptr_t)mem % sizeof(size_t)) return NULL;
   mm_t ctrl = (mm_t)mem;
-  memset(ctrl, 0, sizeof(*ctrl));
   control_construct(ctrl);
+  ctrl->total_pool_size = 0;
+  ctrl->pools = NULL;
   return ctrl;
 }
 
@@ -600,9 +611,9 @@ mm_pool_t mm_add_pool(mm_t ctrl, void* mem, size_t bytes) {
   /* The pool ends at the last aligned address in the buffer; any bytes after it stay unused. */
   const uintptr_t start = (uintptr_t)mem, end = (start + bytes) & ~(uintptr_t)(ALIGNMENT - 1);
   const uintptr_t first = (uintptr_t)pool_first_block(mem);
-  if (end < first + 2 * BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE) return NULL;
-  /* The main block must fit a size class: a larger one maps past the bucket tables. */
-  if (end - first - 2 * BLOCK_HEADER_OVERHEAD >= BLOCK_SIZE_MAX) return NULL;
+  /* The main block (between the first block's and the epilogue's size words) must be at least the minimum
+  ** and fit a size class: a larger one maps past the bucket tables. One comparison: too small wraps. */
+  if (end - first - 2 * BLOCK_HEADER_OVERHEAD - TLSF_MIN_BLOCK_SIZE >= BLOCK_SIZE_MAX - TLSF_MIN_BLOCK_SIZE) return NULL;
 
   /* Refuse overlap with any pool of this allocator; append, so mm_get_pool returns the first pool. */
   mm_pool_t* link = &ctrl->pools;
@@ -633,8 +644,9 @@ int mm_remove_pool(mm_t ctrl, mm_pool_t pool) {
 }
 
 void* mm_malloc(mm_t ctrl, size_t bytes) {
-  /* Bounded before rounding, so align_size cannot overflow and the search stays within the tables. */
-  if (!ctrl || bytes == 0 || bytes > ALLOC_SIZE_MAX) return NULL;
+  /* Bounded before rounding, so align_size cannot overflow and the search stays within the tables. bytes - 1
+  ** wraps for 0, so one comparison rejects both 0 and oversize. */
+  if (!ctrl || bytes - 1 >= ALLOC_SIZE_MAX) return NULL;
   bytes = align_size(bytes);
 
   tlsf_block_t* block = block_locate_free(ctrl, bytes);
@@ -700,15 +712,17 @@ void* mm_realloc(mm_t ctrl, void* ptr, size_t size) {
 }
 
 void* mm_memalign(mm_t ctrl, size_t align, size_t bytes) {
-  if (!ctrl || bytes == 0 || align == 0 || (align & (align - 1))) return NULL; /* align: a power of two */
+  /* align: a power of two below BLOCK_SIZE_MAX, which can never be met (align - 1 wraps for 0). */
+  if (align - 1 >= BLOCK_SIZE_MAX - 1 || (align & (align - 1))) return NULL;
   if (align <= ALIGNMENT) return mm_malloc(ctrl, bytes);
-  /* Bounded first, so the sum below can't overflow. An alignment of BLOCK_SIZE_MAX can never be met. */
-  if (bytes > ALLOC_SIZE_MAX || align >= BLOCK_SIZE_MAX) return NULL;
+  /* Bounded first, so the sums below can't overflow. */
+  if (!ctrl || bytes - 1 >= ALLOC_SIZE_MAX) return NULL;
   const size_t size = align_size(bytes);
 
   /* Pad inside one block rather than splitting off a gap block (#35): find room for the worst padding, then
-  ** tag the word before the result so mm_free finds the block. */
-  tlsf_block_t* const block = block_locate_free(ctrl, size + align - ALIGNMENT);
+  ** tag the word before the result so mm_free finds the block. The padded search can exceed every class. */
+  const size_t search = size + align - ALIGNMENT;
+  tlsf_block_t* const block = search < BLOCK_SIZE_MAX ? block_locate_free(ctrl, search) : NULL;
   if (!block) return NULL;
   char* const payload = block_to_user(block);
   char* const user = (char*)(((uintptr_t)payload + align - 1) & ~(uintptr_t)(align - 1));

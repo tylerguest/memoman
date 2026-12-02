@@ -75,7 +75,7 @@ Measured against the alternatives (see below); the review tracks each one with a
   (`doc_store`: 1.26 bytes consumed per byte requested; 1.18 with `MEMOMAN_ALIGN=8`).
   Alignments above 16 B pad inside the block, up to the alignment minus 16 bytes per allocation.
 - **32 B alignment is slower than rlsf** with 16 classes per tier (~110 vs ~102 ticks; level with 32 classes).
-- **Code size** is larger than rlsf, o1heap and umm_malloc (REVIEW G3).
+- **Code size** is larger than rlsf (1.4× on x86-64, 1.5× on wasm32), o1heap and umm_malloc (REVIEW G3).
 
 ## Measured Performance
 

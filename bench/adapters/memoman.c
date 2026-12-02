@@ -6,7 +6,7 @@ static size_t overhead(void) { return mm_size(); }
 static void* init(void* arena, size_t len) { return mm_create_with_pool(arena, len); }
 
 static void* alloc(void* st, size_t size, size_t align) {
-  return align > mm_align_size() ? mm_memalign((mm_t)st, align, size) : mm_malloc((mm_t)st, size);
+  return mm_memalign((mm_t)st, align, size);
 }
 
 static void dealloc(void* st, void* p, size_t size, size_t align) {

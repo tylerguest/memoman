@@ -1,1 +1,1 @@
-{"arch":"x86_64","compiler":"gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0","allocators":[{"key":"memoman","code_bytes":2131},{"key":"tlsf","code_bytes":2122},{"key":"rlsf","code_bytes":1346},{"key":"o1heap","code_bytes":1811},{"key":"umm","code_bytes":860},{"key":"dlmalloc","code_bytes":9010}]}
+{"arch":"x86_64","compiler":"gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0","allocators":[{"key":"memoman","code_bytes":1891},{"key":"tlsf","code_bytes":2122},{"key":"rlsf","code_bytes":1346},{"key":"o1heap","code_bytes":1811},{"key":"umm","code_bytes":860},{"key":"dlmalloc","code_bytes":9010}]}
