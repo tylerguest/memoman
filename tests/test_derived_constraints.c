@@ -9,7 +9,7 @@ static int test_derived_constants_sane(void) {
   ASSERT_EQ(offsetof(tlsf_block_t, next_free), BLOCK_START_OFFSET);
   ASSERT_EQ(offsetof(tlsf_block_t, prev_free), BLOCK_START_OFFSET + sizeof(void*));
 
-  ASSERT_EQ(TLSF_MIN_BLOCK_SIZE % ALIGNMENT, 0);
+  ASSERT_EQ((TLSF_MIN_BLOCK_SIZE + BLOCK_HEADER_OVERHEAD) % ALIGNMENT, 0);
   ASSERT_GE(TLSF_MIN_BLOCK_SIZE, 3 * sizeof(void*));
 
   ASSERT_LE(FL_INDEX_COUNT, (int)(sizeof(unsigned int) * 8));
@@ -43,6 +43,7 @@ static int test_split_respects_min_block_size(void) {
     const size_t step = (size_t)1 << (fl - SL_INDEX_COUNT_LOG2);
     req_split &= ~(step - 1);
   }
+  req_split -= BLOCK_HEADER_OVERHEAD; /* a valid block size just below the boundary, which rounds up onto it */
   ASSERT_GT(req_split, 0);
 
   void* p = mm_malloc(alloc, req_split);

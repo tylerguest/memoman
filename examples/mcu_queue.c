@@ -8,6 +8,9 @@
 ** "connection" buffers pin memory in between, which is what fragments small
 ** heaps in practice.
 **
+** Built with the small layout (Makefile: MEMOMAN_MAX_BLOCK_LOG2=16, MEMOMAN_SL_LOG2=4), as a microcontroller
+** heap would be.
+**
 ** Reports control-structure overhead, usable bytes, failure rate split into
 ** "truly out of memory" vs "a big-enough block existed" (good-fit rounding),
 ** latency, and heap shape. Tracks REVIEW.md #20, #6, #13, #23.

@@ -16,14 +16,24 @@ Breaking changes:
 - `mm_reset` returns `void` and drops every allocation, live or not. It used to refuse while anything was live.
 - `mm_init_in_place` is removed; use `mm_create_with_pool`.
 - `mm_walk_pool` with a NULL walker does nothing (it used to print in `DEBUG_OUTPUT` builds).
-- Each pool spends 2 words on a header: `mm_pool_overhead()` is 4 words (32 B on 64-bit).
+- Each pool spends a 2-word header and up to an alignment unit: `mm_pool_overhead()` is 40 B on 64-bit, 20 B on
+  32-bit.
+- `mm_malloc` results are aligned to 2 words (16 B on 64-bit, like `max_align_t`) and `mm_align_size()`
+  returns that. Block sizes step by 16 B on 64-bit, so small requests can use up to 8 B more.
+- `mm_memalign` with an alignment above `mm_align_size()` pads inside the block instead of splitting off a
+  free gap block: faster and smaller code, but up to `align` - 16 bytes of padding per allocation.
+- `mm_block_size_max()` is the largest request that can succeed (it was the size-class limit, which no request
+  reached).
 
 Fixes and improvements:
 
 - No global state. Pools are tracked in a list inside the allocator's own memory, so dropping or
   re-creating an arena without `mm_destroy` is safe, separate instances can be used from separate threads,
   and there is no limit on the number of pools (was 32). `mm_destroy` does nothing.
-- The control structure is 1,528 B smaller (6,544 B on 64-bit).
+- The control structure is 1,784 B smaller (6,288 B on 64-bit).
 - `mm_validate` uses 56 B of stack (was ~13 KB).
 - Pools whose block would exceed `mm_block_size_max()` are rejected (they corrupted the control structure).
 - `mm_memalign` rejects sizes and alignments near `SIZE_MAX` (they returned a corrupt block).
+- Pools may have any size (the end is rounded down to the alignment); only the start must be word-aligned.
+- Compile-time layout options `MEMOMAN_ALIGN`, `MEMOMAN_SL_LOG2` and `MEMOMAN_MAX_BLOCK_LOG2`. For a 64 KiB
+  heap the control structure shrinks from 6,288 B to 1,232 B.

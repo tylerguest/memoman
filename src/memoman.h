@@ -9,7 +9,9 @@
 **   each starting with a small header that links it into its allocator's list. memoman never calls the OS and
 **   has no global state, so separate instances can be used from separate threads. One instance is not
 **   thread-safe: lock around it if it is shared.
-** - Addresses and sizes passed in must be multiples of mm_align_size() (sizeof(size_t)); others are rejected.
+** - Memory passed in (control structure, pools) must start at a multiple of sizeof(size_t); other addresses
+**   are rejected. A pool may have any size: its end is rounded down to a multiple of mm_align_size().
+** - Layout options (alignment, size classes, largest block) are compile-time macros; see src/memoman.c.
 **
 ** Complexity: mm_malloc, mm_memalign, mm_free and an in-place mm_realloc are O(1); a moving mm_realloc adds
 ** an O(size) copy. mm_add_pool, mm_remove_pool, mm_get_pool_for_ptr and mm_reset are O(pools). The
@@ -42,7 +44,7 @@ void mm_destroy(mm_t mm);
 
 /*
 ** Pools.
-** mm_add_pool returns NULL if `mem` or `bytes` is misaligned, the pool is smaller than
+** mm_add_pool returns NULL if `mem` is misaligned, the pool is smaller than
 **   mm_pool_overhead() + mm_block_size_min(), its block would exceed mm_block_size_max(), or it overlaps one
 **   of this allocator's pools.
 ** mm_remove_pool returns 1 if the pool was removed, 0 if it has live allocations or isn't one of this
@@ -58,8 +60,9 @@ mm_pool_t mm_get_pool_for_ptr(mm_t mm, const void* ptr);
 ** Allocation. mm_malloc, mm_memalign and mm_realloc return NULL for size 0, for sizes above
 ** mm_block_size_max(), and when no free block is large enough. Free blocks are found by size class (good
 ** fit), so a request can fail although a free block of exactly its size exists.
-** mm_malloc's result is aligned to mm_align_size().
-** mm_memalign returns NULL unless `align` is a power of two.
+** mm_malloc's result is aligned to mm_align_size() (2 * sizeof(size_t) by default: 16 B on 64-bit).
+** mm_memalign returns NULL unless `align` is a power of two. Above mm_align_size() it pads inside the block,
+**   so it needs a free block up to `align` - mm_align_size() bytes larger than `bytes`.
 ** mm_realloc(mm, NULL, n) is mm_malloc(mm, n); mm_realloc(mm, p, 0) frees p and returns NULL. It resizes in
 **   place when it can. When it has to move, the result is aligned to mm_align_size() only, even if p came
 **   from mm_memalign. On failure p is left untouched.
@@ -80,10 +83,10 @@ size_t mm_block_size(void* ptr);
 
 /* Sizes and limits. */
 size_t mm_size(void);           /* bytes of the control structure */
-size_t mm_align_size(void);     /* alignment of every result and every pool */
+size_t mm_align_size(void);     /* alignment of every result */
 size_t mm_block_size_min(void); /* smallest block */
-size_t mm_block_size_max(void); /* largest block */
-size_t mm_pool_overhead(void);  /* bytes a pool spends on itself */
+size_t mm_block_size_max(void); /* largest request that can succeed */
+size_t mm_pool_overhead(void);  /* bytes a pool spends on itself, when it starts mm_align_size()-aligned */
 size_t mm_alloc_overhead(void); /* bytes an allocation spends on itself */
 
 /*

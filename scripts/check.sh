@@ -37,6 +37,10 @@ declare -A CONFIG=(
   [tsan]="-O1 -g -fsanitize=thread"
 )
 CONFIGS=(O0 O2 O3lto asan tsan)
+# shellcheck source=scripts/layouts.sh
+. scripts/layouts.sh
+for l in "${LAYOUTS[@]}"; do CONFIG[$l]="-O2 -DNDEBUG ${LAYOUT_FLAGS[$l]}"; done
+CONFIGS+=("${LAYOUTS[@]}")
 
 export ASAN_OPTIONS="detect_leaks=1:abort_on_error=0:halt_on_error=1"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
@@ -101,18 +105,19 @@ done
 for cfg in "${CONFIGS[@]}"; do
   dir=$OUT/$cfg
   mkdir -p "$dir"
-  echo "[$cfg] building ${#tests[@]} tests"
+  mapfile -t cfg_tests < <(layout_tests "$cfg" "${tests[@]}")
+  echo "[$cfg] building ${#cfg_tests[@]} tests"
   build_failed=0
-  for t in "${tests[@]}"; do
+  for t in "${cfg_tests[@]}"; do
     if ! compile "$dir/$t" "${CONFIG[$cfg]}" tests/$t.c 2>"$dir/$t.build.log"; then
       result "$cfg:$t:build" 1 "$dir/$t.build.log"
       build_failed=1
     fi
   done
   [ $build_failed -eq 0 ] || continue
-  printf '%s\n' "${tests[@]}" |
+  printf '%s\n' "${cfg_tests[@]}" |
     xargs -P "$JOBS" -I{} sh -c "timeout 300 '$dir/{}' >'$dir/{}.log' 2>&1; echo \$? >'$dir/{}.status'"
-  for t in "${tests[@]}"; do
+  for t in "${cfg_tests[@]}"; do
     result "$cfg:$t" "$(cat "$dir/$t.status")" "$dir/$t.log"
   done
 done
@@ -135,7 +140,7 @@ done
 
 # 3. Fuzzer.
 mkdir -p "$OUT/fuzz"
-for cfg in asan O2; do
+for cfg in asan O2 "${LAYOUTS[@]}"; do
   echo "[fuzz:$cfg] ${FUZZ_SECONDS}s"
   log=$OUT/fuzz/$cfg.log
   if compile "$OUT/fuzz/fuzz_ops_$cfg" "${CONFIG[$cfg]}" tests/fuzz/fuzz_ops.c src/memoman.c >"$log" 2>&1; then

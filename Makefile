@@ -95,9 +95,12 @@ examples: $(EXAMPLE_BINS)
 
 $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES): %: $(EXAMPLES_BIN_DIR)/%
 
+# mcu_queue models a 64 KiB microcontroller heap, so it uses the small layout (see src/memoman.c).
+$(EXAMPLES_BIN_DIR)/mcu_queue: LAYOUT = -DMEMOMAN_MAX_BLOCK_LOG2=16 -DMEMOMAN_SL_LOG2=4
+
 $(EXAMPLES_BIN_DIR)/%: examples/%.c examples/ex_common.h $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXAMPLES_BIN_DIR)
-	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -pthread -o $@ $< $(SRC)
+	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -pthread $(LAYOUT) -o $@ $< $(SRC)
 
 $(HIST_BIN): $(EXTRAS_DIR)/latency_histogram.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)

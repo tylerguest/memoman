@@ -16,7 +16,9 @@ It targets real-time and embedded workloads where predictability matters more th
 - TLSF-style two-level bitmaps and segregated free lists.
 - Any number of discontiguous pools via `mm_add_pool`; each allocator keeps its pool list in its own memory
   (no global state).
-- TLSF 3.1-style gap handling in `mm_memalign`.
+- 16-byte aligned results on 64-bit (`max_align_t`); `mm_memalign` pads inside one block, as rlsf does.
+- Compile-time layout: alignment, size classes per power of two and largest block (`MEMOMAN_ALIGN`,
+  `MEMOMAN_SL_LOG2`, `MEMOMAN_MAX_BLOCK_LOG2`). A 64 KiB heap fits a 1.2 KiB control structure.
 - Validation helpers: `mm_validate`, `mm_validate_pool`, `mm_check`, `mm_check_pool`.
 - Debug helpers: `mm_walk_pool`, `mm_block_size`, `mm_get_pool_for_ptr`.
 - Overhead helpers: `mm_size`, `mm_align_size`, `mm_block_size_min`, `mm_block_size_max`, `mm_pool_overhead`, `mm_alloc_overhead`.
@@ -24,7 +26,7 @@ It targets real-time and embedded workloads where predictability matters more th
 ## Constraints
 
 - `mm_create()` and `mm_create_with_pool()` require control buffers aligned to `sizeof(size_t)`.
-- `mm_add_pool()` requires `mem` and `bytes` aligned to `sizeof(size_t)`; misaligned pools are rejected.
+- `mm_add_pool()` requires `mem` aligned to `sizeof(size_t)`; any size is accepted and rounded down.
 - Pools must be large enough for allocator overhead and at least one minimum block.
 - All state lives in the caller's memory: the control structure and a 2-word header at the start of each pool.
   `mm_destroy()` does nothing, and an arena can be dropped or re-created at any time.
@@ -66,10 +68,11 @@ Measured against the alternatives (see below); the review tracks each one with a
 - **Size-class rounding.** Good fit wastes up to 1/32 of a block, and a request can fail although a block of
   exactly its size is free (REVIEW #6). There is no small-object fast path: on plain malloc/free dlmalloc is
   about 2x faster and glibc about 4x (glibc uses its own heap and thread cache).
-- **Large control structure.** 6,544 B on 64-bit, sized for 4 GiB blocks. On a 70 KiB arena that is 9% of
-  the memory, and usable capacity is ~88% vs ~95% for rlsf and dlmalloc (REVIEW G2).
-- **Aligned allocation is slow.** `mm_malloc` returns 8-byte alignment on 64-bit, and 16/32 B aligned
-  requests cost ~60% more than plain ones because they split off a gap block (REVIEW G1).
+- **Large default control structure.** 6,288 B on 64-bit, sized for 4 GiB blocks: on the 70 KiB arena
+  below usable capacity is ~88% vs ~95% for rlsf. Small heaps should set `MEMOMAN_MAX_BLOCK_LOG2` (and
+  `MEMOMAN_SL_LOG2=4`): at 2^17 the control structure is 1,368 B and capacity 95% (REVIEW G2).
+- **Aligned allocation wastes memory.** Alignments above 16 B pad inside the block, up to the alignment
+  minus 16 bytes per allocation.
 - **Code size** is larger than rlsf, o1heap and umm_malloc (REVIEW G3).
 
 ## Measured Performance
@@ -86,13 +89,13 @@ The methodology follows [rlsf](https://github.com/yvt/rlsf)'s benchmark (`bench/
 
 ![Cost per free + allocate pair with mixed alignment](docs/bench/time_mixed.svg)
 
-**Cost by alignment:** the mean of the range medians with every request at 8, 16 or 32 B alignment. memoman's
-16/32 B path splits off a gap block; this is the gap to rlsf that the review is closing:
+**Cost by alignment:** the mean of the range medians with every request at 8, 16 or 32 B alignment. 8 and 16 B
+requests are plain `mm_malloc` for memoman; 32 B ones pad inside the block:
 
 ![Cost per free + allocate pair at 8, 16 and 32 B alignment](docs/bench/align.svg)
 
 **Usable capacity:** random sizes allocated into a fresh 70 KiB arena until the first failure. The control
-structure and per-block overhead count against the allocator:
+structure and per-block overhead count against the allocator. memoman uses its default (4 GiB) layout here:
 
 ![Percent of the arena handed out before the first failed allocation, per request-size range](docs/bench/capacity.svg)
 
@@ -120,8 +123,8 @@ machines.
 ```bash
 make run                    # build + run the unit tests
 make run DEBUG=1 TIMING=1   # full per-test output + per-test timing
-make check                  # pre-push gate: -O0/-O2/-O3 -flto, ASan+UBSan, TSan, fuzz, examples (~1.5 min)
-make check-wasm             # unit tests + fuzz as 32-bit wasm32 under wasmtime (fetches wasi-sdk, wasmtime)
+make check                  # pre-push gate: -O0/-O2/-O3 -flto, ASan+UBSan, TSan, every layout, fuzz, examples (~2 min)
+make check-wasm             # unit tests + fuzz in every layout as 32-bit wasm32 (fetches wasi-sdk, wasmtime)
 make debug                  # tests with debug symbols (no separate allocator mode)
 make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N for time mode)
 ```
@@ -231,6 +234,7 @@ Handles are typed: `mm_t` for an allocator, `mm_pool_t` for a pool. `MEMOMAN_VER
 ├── scripts/
 │   ├── run_examples.sh       # build + run baseline workloads, write results/<commit>.jsonl
 │   ├── check.sh              # `make check` gate
+│   ├── layouts.sh            # layout configurations both gates run
 │   ├── wasm.sh               # `make check-wasm`: the tests as 32-bit wasm32
 │   ├── wasm_tools.sh         # fetches pinned wasi-sdk and wasmtime into toolchains/
 │   └── compare_results.py    # diff the deterministic metrics of two runs

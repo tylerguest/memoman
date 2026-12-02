@@ -28,9 +28,18 @@
 static mm_t test_heap = NULL;
 static void* test_heap_mem = NULL;
 
+/* One pool, or as many as the configuration's maximum block size (MEMOMAN_MAX_BLOCK_LOG2) needs. */
 static inline void test_heap_create(void) {
+  const size_t max_pool = BLOCK_SIZE_MAX - BLOCK_HEADER_OVERHEAD + mm_pool_overhead();
   test_heap_mem = malloc(TEST_POOL_SIZE);
-  test_heap = test_heap_mem ? mm_create_with_pool(test_heap_mem, TEST_POOL_SIZE) : NULL;
+  test_heap = test_heap_mem ? mm_create(test_heap_mem) : NULL;
+  char* p = (char*)test_heap_mem + mm_size();
+  for (size_t left = TEST_POOL_SIZE - mm_size(); test_heap && left; ) {
+    const size_t n = left < max_pool ? left : max_pool;
+    if (!mm_add_pool(test_heap, p, n)) test_heap = NULL;
+    p += n;
+    left -= n;
+  }
   if (!test_heap) {
     fprintf(stderr, "test framework: creating the %d-byte test heap failed\n", TEST_POOL_SIZE);
     exit(2);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 #
-# 32-bit gate (`make check-wasm`): builds the unit tests and the op fuzzer for
+# 32-bit gate (`make check-wasm`): builds the unit tests and the op fuzzer, in every layout, for
 # wasm32 (WASI) and runs them under wasmtime. wasm32 is ILP32, so this runs
 # memoman with a 4-byte size_t and 4-byte alignment, the configuration no
 # x86-64 build exercises.
@@ -45,24 +45,34 @@ check() { # <name> <log> <command...>
   return 1
 }
 
-for cfg in O0 O2; do
-  mkdir -p "$OUT/$cfg"
-  echo "[wasm32 $cfg] unit tests"
-  for src in tests/test_*.c; do
-    t=$(basename "$src" .c)
-    [ "$t" = test_soak ] && continue
-    bin=$OUT/$cfg/$t.wasm
-    # shellcheck disable=SC2086
-    check "$cfg:$t:build" "$OUT/$cfg/$t.build.log" $CC $BASE -$cfg "$src" -o "$bin" $LIBS &&
-      check "$cfg:$t" "$OUT/$cfg/$t.log" run "$bin"
-  done
+# The default layout at -O0 and -O2, then every other layout (scripts/layouts.sh) at -O2.
+# shellcheck source=scripts/layouts.sh
+. scripts/layouts.sh
+declare -A FLAGS=([O0]="-O0" [O2]="-O2")
+for l in "${LAYOUTS[@]}"; do FLAGS[$l]="-O2 ${LAYOUT_FLAGS[$l]}"; done
+tests=()
+for src in tests/test_*.c; do
+  t=$(basename "$src" .c)
+  [ "$t" = test_soak ] || tests+=("$t")
 done
 
-echo "[wasm32 O2] fuzz ${FUZZ_SECONDS}s"
-# shellcheck disable=SC2086
-check "fuzz:build" "$OUT/fuzz.build.log" $CC $BASE -O2 tests/fuzz/fuzz_ops.c src/memoman.c -o "$OUT/fuzz.wasm" $LIBS &&
-  check "fuzz" "$OUT/fuzz.log" run "$OUT/fuzz.wasm" "$FUZZ_SECONDS"
-tail -n 1 "$OUT/fuzz.log" 2>/dev/null | sed 's/^/  /'
+for cfg in O0 O2 "${LAYOUTS[@]}"; do
+  mkdir -p "$OUT/$cfg"
+  echo "[wasm32 $cfg] unit tests"
+  for t in $(layout_tests "$cfg" "${tests[@]}"); do
+    bin=$OUT/$cfg/$t.wasm
+    # shellcheck disable=SC2086
+    check "$cfg:$t:build" "$OUT/$cfg/$t.build.log" $CC $BASE ${FLAGS[$cfg]} "tests/$t.c" -o "$bin" $LIBS &&
+      check "$cfg:$t" "$OUT/$cfg/$t.log" run "$bin"
+  done
+  [ "$cfg" = O0 ] && continue
+  echo "[wasm32 $cfg] fuzz ${FUZZ_SECONDS}s"
+  # shellcheck disable=SC2086
+  check "$cfg:fuzz:build" "$OUT/$cfg/fuzz.build.log" $CC $BASE ${FLAGS[$cfg]} tests/fuzz/fuzz_ops.c src/memoman.c \
+    -o "$OUT/$cfg/fuzz.wasm" $LIBS &&
+    check "$cfg:fuzz" "$OUT/$cfg/fuzz.log" run "$OUT/$cfg/fuzz.wasm" "$FUZZ_SECONDS"
+  tail -n 1 "$OUT/$cfg/fuzz.log" 2>/dev/null | sed 's/^/  /'
+done
 
 echo
 echo "check-wasm: $pass passed, ${#failures[@]} failed"

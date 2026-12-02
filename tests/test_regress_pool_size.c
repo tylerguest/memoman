@@ -14,10 +14,8 @@
 #include <stdint.h>
 #include <sys/mman.h>
 
-/* Main block = pool bytes minus the first block's header and the epilogue. */
-#define POOL_FOR_BLOCK(block) ((block) + mm_pool_overhead())
-
-static size_t max_pool(void) { return POOL_FOR_BLOCK(mm_block_size_max()); }
+/* The largest pool whose block stays below BLOCK_SIZE_MAX, for an aligned start (mmap returns pages). */
+static size_t max_pool(void) { return BLOCK_SIZE_MAX - BLOCK_HEADER_OVERHEAD + mm_pool_overhead(); }
 
 static void* map_noreserve(size_t bytes) {
   void* p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -45,7 +43,10 @@ static int test_max_pool_accepted(void) {
   mm_pool_t pool = mm_add_pool(alloc, mem, bytes);
   ASSERT_NOT_NULL(pool);
   ASSERT(mm_validate(alloc));
-  void* p = mm_malloc(alloc, 1 << 20);
+  /* mm_block_size_max() is the largest request that succeeds (#15): one byte more rounds past the last size
+  ** class. */
+  ASSERT_NULL(mm_malloc(alloc, mm_block_size_max() + 1));
+  void* p = mm_malloc(alloc, mm_block_size_max());
   ASSERT_NOT_NULL(p);
   memset(p, 0xA5, 64);
   mm_free(alloc, p);
@@ -62,7 +63,7 @@ static int test_oversized_pools_rejected(void) {
     max_pool() + mm_block_size_max() / 4, /* 5 GiB on 64-bit: the confirmed crash */
   };
   for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
-    size_t bytes = sizes[i] & ~(size_t)(ALIGNMENT - 1);
+    size_t bytes = sizes[i];
     void* mem = map_noreserve(bytes);
     if (!mem) {
       if (!map_failed(bytes)) return 0;

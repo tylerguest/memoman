@@ -5,10 +5,10 @@
 static int test_sizing_constants(void) {
   ASSERT_EQ(mm_align_size(), ALIGNMENT);
   ASSERT_EQ(mm_alloc_overhead(), BLOCK_START_OFFSET);
-  ASSERT_EQ(mm_pool_overhead(), sizeof(struct mm_pool) + 2 * BLOCK_HEADER_OVERHEAD);
+  ASSERT_EQ(mm_pool_overhead(), sizeof(struct mm_pool) + ALIGNMENT + BLOCK_HEADER_OVERHEAD);
 
   ASSERT_EQ(mm_block_size_min(), TLSF_MIN_BLOCK_SIZE);
-  ASSERT_EQ(mm_block_size_max() % ALIGNMENT, 0);
+  ASSERT_EQ((mm_block_size_max() + BLOCK_HEADER_OVERHEAD) % ALIGNMENT, 0);
   ASSERT(mm_block_size_max() < ((size_t)1 << FL_INDEX_MAX));
   ASSERT(mm_block_size_max() >= mm_block_size_min());
 

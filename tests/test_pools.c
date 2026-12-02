@@ -48,18 +48,6 @@ static int test_add_pool_rejects_misaligned_start(void) {
   return 1;
 }
 
-static int test_add_pool_rejects_misaligned_size(void) {
-  uint8_t backing[64 * 1024] __attribute__((aligned(16)));
-  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
-  ASSERT_NOT_NULL(alloc);
-
-  uint8_t pool2[8193] __attribute__((aligned(16)));
-  ASSERT_NULL(mm_add_pool(alloc, pool2, sizeof(pool2)));
-  ASSERT(mm_validate(alloc));
-  mm_destroy(alloc);
-  return 1;
-}
-
 static int test_add_pool_rejects_overlap(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
   mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
@@ -106,7 +94,6 @@ int main(void) {
   
   RUN_TEST(test_allocation_across_pools);
   RUN_TEST(test_add_pool_rejects_misaligned_start);
-  RUN_TEST(test_add_pool_rejects_misaligned_size);
   RUN_TEST(test_add_pool_rejects_overlap);
   RUN_TEST(test_pool_layout_prev_phys_outside_pool);
   

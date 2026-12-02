@@ -111,7 +111,7 @@ static int test_memalign_guards(void) {
 }
 
 /* Every alignment from 16 B to 4 KiB, from every starting offset a small heap can produce: the result is
-** aligned, writable, and the heap stays valid (exercises both sides of the gap adjustment). */
+** aligned, writable, and the heap stays valid (exercises every amount of padding). */
 static int test_memalign_all_offsets(void) {
   static _Alignas(16) unsigned char mem[64 * 1024];
   mm_t a = fresh(mem, sizeof(mem));
@@ -145,15 +145,14 @@ static int test_add_pool_guards(void) {
   ASSERT_NULL(mm_add_pool(NULL, pools[0], sizeof(pools[0])));
   ASSERT_NULL(mm_add_pool(a, NULL, sizeof(pools[0])));
   ASSERT_NULL(mm_add_pool(a, pools[0], 0));
-  ASSERT_NULL(mm_add_pool(a, pools[0], min_pool - ALIGNMENT));
+  ASSERT_NULL(mm_add_pool(a, pools[0], min_pool - 1));
   ASSERT_NULL(mm_add_pool(a, pools[0] + 1, 512));     /* misaligned start */
-  ASSERT_NULL(mm_add_pool(a, pools[0], 512 + 1));     /* misaligned size */
   ASSERT_NOT_NULL(mm_add_pool(a, pools[0], min_pool)); /* the smallest pool that fits */
   ASSERT(mm_validate(a));
 
   /* Overlap with an existing pool, from either side. */
   ASSERT_NULL(mm_add_pool(a, pools[0], sizeof(pools[0])));
-  ASSERT_NULL(mm_add_pool(a, pools[0] + min_pool - ALIGNMENT, 256));
+  ASSERT_NULL(mm_add_pool(a, pools[0] + min_pool - sizeof(size_t), 256));
   ASSERT_NOT_NULL(mm_add_pool(a, pools[0] + min_pool, 256)); /* adjacent is fine */
   ASSERT(mm_validate(a));
 
@@ -166,6 +165,34 @@ static int test_add_pool_guards(void) {
   mm_free(a, p);
   ASSERT(mm_validate(a));
   mm_destroy(a);
+  return 1;
+}
+
+/* Pools may start at any multiple of sizeof(size_t) and have any size (#4): the end is rounded down, and every
+** allocation is still aligned. mm_pool_overhead() + mm_block_size_min() fits from either kind of start. */
+static int test_add_pool_rounds(void) {
+  static _Alignas(64) unsigned char buf[4096];
+  for (size_t lead = 0; lead < ALIGNMENT; lead += sizeof(size_t)) {
+    for (size_t extra = 0; extra < ALIGNMENT; extra++) {
+      static _Alignas(16) unsigned char control[sizeof(struct mm_allocator)];
+      mm_t a = mm_create(control);
+      ASSERT_NOT_NULL(a);
+      const size_t min_pool = mm_pool_overhead() + mm_block_size_min();
+      ASSERT_NOT_NULL(mm_add_pool(a, buf + lead, min_pool + extra));
+      ASSERT(mm_validate(a));
+      mm_pool_t pool = mm_add_pool(a, buf + 1024 + lead, 1000 + extra);
+      ASSERT_NOT_NULL(pool);
+      ASSERT_EQ((uintptr_t)pool->end % ALIGNMENT, 0);
+      ASSERT((unsigned char*)pool->end <= buf + 1024 + lead + 1000 + extra);
+      ASSERT((unsigned char*)pool->end > buf + 1024 + lead + 1000 + extra - ALIGNMENT);
+      for (size_t n = 1; n < 200; n += 7) {
+        void* p = mm_malloc(a, n);
+        if (!p) break;
+        ASSERT_EQ((uintptr_t)p % ALIGNMENT, 0);
+      }
+      ASSERT(mm_validate(a));
+    }
+  }
   return 1;
 }
 
@@ -192,6 +219,7 @@ int main(void) {
   RUN_TEST(test_memalign_guards);
   RUN_TEST(test_memalign_all_offsets);
   RUN_TEST(test_add_pool_guards);
+  RUN_TEST(test_add_pool_rounds);
   RUN_TEST(test_null_handles);
   TEST_SUITE_END();
   TEST_MAIN_END();

@@ -14,21 +14,22 @@ How to use this file:
 
 ## Status
 
-- Branch `review-fixes`. Steps 0–4 are done; **next: step 5 (layout and alignment, G1 and G2)**.
+- Branch `review-fixes`. Steps 0–5 are done; **next: step 6 (packaging and features)**.
 - No open memory-safety bugs: #1, #2 and #3 are fixed with regression tests.
-- Gate: `make check` passes (196 checks, no expected failures).
+- Gate: `make check` passes (298 checks, no expected failures), the default layout plus three others
+  (`scripts/layouts.sh`).
   Branch coverage of `memoman.c` by the unit tests: 84.8% taken at step 3 (73% at the baseline).
-  `make check-wasm` runs the unit tests and fuzzer as 32-bit wasm32 (77 checks), in CI too.
+  `make check-wasm` runs the unit tests and fuzzer in every layout as 32-bit wasm32 (179 checks), in CI too.
   CI runs `make check` and the comparison on every push, and publishes the results dashboard
   (<https://tylerguest.github.io/memoman/>).
-- Against the competition: level with rlsf on plain malloc/free and ahead of Conte's TLSF everywhere except
-  code size. Behind rlsf on aligned allocation (G1), usable capacity (G2) and code size (G3).
+- Against the competition: ahead of rlsf on plain and 16 B aligned malloc/free and in every mixed-alignment
+  range, level at 32 B; ahead of Conte's TLSF everywhere. The small layout matches rlsf's capacity (G2).
+  Behind rlsf on code size (G3) and single-call tails (G4).
 
 ## Scorecard
 
 Measured with `make bench-compare` (Ryzen 7 3800X, 70 KiB arena, TSC ticks; lower is better unless stated).
-Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. "Now" is step 4's
-pool design (that run read ~3% slow for every allocator, rlsf included). Update the "now" column after every step that touches the allocator
+Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. "Now" is step 5. Update the "now" column after every step that touches the allocator
 (Testing policy).
 
 Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94–106); memoman's stay within
@@ -36,13 +37,13 @@ Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94�
 
 | Metric | memoman now | rlsf | best other | Target | Goal |
 | --- | ---: | ---: | ---: | ---: | --- |
-| pair cost at 8 B alignment (`align`: mean of range medians) | 79 | 105 | dlmalloc 38 | ≤ 78 | keep |
-| pair cost at 16 B alignment (`align`) | 129 | 104 | o1heap 83 | ≤ 82 | G1 |
-| pair cost at 32 B alignment (`align`) | 135 | 102 | o1heap 82 | ≤ rlsf | G1 |
-| arena filled before first failure, 256–4095 B requests (`capacity`; higher is better) | 87.1–88.8% | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
-| control structure, 64-bit | 6,544 B in arena | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB (small-pool config) | G2 |
-| code linked for init/alloc/free (`codesize.json`) | 2,179 B | 1,346 B | umm 860 B | ≤ 1,600 B | G3 |
-| the same on wasm32 (`codesize_wasm.json`) | 3,077 B | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
+| pair cost at 8 B alignment (`align`: mean of range medians) | 76 | 104 | dlmalloc 37 | ≤ 78 | keep |
+| pair cost at 16 B alignment (`align`) | 75 | 103 | o1heap 85 | ≤ 82 | G1 |
+| pair cost at 32 B alignment (`align`) | 102 (101–105) | 102 | o1heap 83 | ≤ rlsf | G1 |
+| arena filled before first failure, 256–4095 B requests (`capacity`; higher is better); small layout | 94.9–95.4% (default 87.1–88.8%) | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
+| control structure, 64-bit, small layout (max block 2^17, 16 classes/tier) | 1,368 B (default 6,288 B) | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB | G2 |
+| code linked for init/alloc/free (`codesize.json`) | 2,067 B | 1,346 B | umm 860 B | ≤ 1,600 B | G3 |
+| the same on wasm32 (`codesize_wasm.json`) | 2,728 B | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
 | single-call allocate p99.9 (`tail`) | 234 | 156 | o1heap/glibc 117–156 | ≤ rlsf | G4 |
 
 Already ahead: faster than Conte's TLSF in every size range, and faster than rlsf at natural alignment
@@ -52,7 +53,7 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
 
 ### Goals
 
-- [ ] **G1. Aligned allocation is the biggest speed gap.** Step 5, via #34 and #35.
+- [~] **G1. Aligned allocation is the biggest speed gap.** Step 5, via #34 and #35: met except 32 B ≤ 92.
   memoman costs 76 ticks per pair at 8 B alignment, **126 at 16 B (+66%) and 132 at 32 B**; rlsf is flat
   (~100 at all three). With mixed alignment memoman's allocate is 94.5 vs rlsf 72.5 ticks and free 67.0 vs 56.1,
   because every `mm_memalign` splits off a gap block that a later free merges back.
@@ -60,7 +61,10 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
   splitting for 32 B and up.
   *Done when:* 16 B ≤ 82 ticks, 32 B ≤ rlsf in the same run, mixed-alignment medians ≤ rlsf in every range, and `doc_store`
   `memalign_cost.free_blocks_per_call` ≈ 0.
-- [ ] **G2. Usable capacity is lost to the control structure.** Step 5 (#20 with #36), helped by step 4 (#19).
+  After step 5: 8/16/32 B 76/75/102 (rlsf 104/103/102; 32 B read 101–105 over five runs, rlsf 101–103);
+  mixed medians below rlsf in all ten ranges (75–110 vs 88–149); `free_blocks_per_call` 0.264 → −0.147.
+  32 B ties rlsf rather than reaching step 5's 92: both now do one padded search.
+- [x] **G2. Usable capacity is lost to the control structure.** Done in step 5 (#20 with #36), helped by #19.
   Arena filled before the first failure: memoman 83.6/86.6/87.1% (128–255 B / 256–1023 B / 1–4 KiB), rlsf
   85.7/94.0/94.9%, dlmalloc 91.1/95.4/94.9%. The 8,072 B control structure is **11.5% of the arena**; adding
   it back gives ~98.6%, so nearly the whole gap is the control structure. That is the bucket table sized for
@@ -68,6 +72,9 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
   After #19 (step 4): 6,544 B (9.1%), fill 85.5/88.8/87.1%; the rest is the bucket table (#20).
   *Done when:* a small-pool configuration (max block ≤ 64 KiB) has a control structure ≤ 2 KiB and fills
   ≥ 94% at 256–4095 B; the default configuration still passes everything.
+  *Done:* max block 2^16 with 16 classes per tier: 1,232 B; the bench's 70 KiB arena needs 2^17: 1,368 B,
+  fill 90.6/95.4/94.9% (rlsf 85.7/94.0/94.9%). `mcu_queue` builds with it: control 12.3% → 1.9%, usable
+  87.5% → 96.9%.
 - [ ] **G3. Code size.** Steps 4 and 5 (#19, #35, #17).
   2,371 B vs rlsf 1,346 B. Largest pieces:
   - `mm_memalign` 458 B (#35 removes most of it);
@@ -77,10 +84,12 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
 
   On wasm32 the gap is wider: 3,319 B vs rlsf 1,153 B (2.9x, against 1.75x on x86-64).
   After #19 (step 4): 2,179 B, wasm32 3,077 B; `mm_add_pool` 363 → 200 B.
+  After #35 (step 5): 2,067 B, wasm32 2,728 B.
   *Done when:* ≤ 1,600 B on x86-64 `-O2` and on wasm32.
 - [ ] **G4. Worst case is our pitch but not yet shown.** Step 7 (#22).
   `tail` mode, allocate p50/p99/p99.9: memoman 117/195/234, rlsf 78/156/156, o1heap 78/117/156, Conte
-  117–156/234/273, dlmalloc 117/273/351. Our slow calls are the memalign gap split (G1 should fix most of it).
+  117–156/234/273, dlmalloc 117/273/351. Our slow calls were the memalign gap split; after step 5,
+  117/195/195–234 (it moves between runs).
   Zen 2's TSC advances in steps of 39 ticks (~10 ns), so single calls are coarse, and random churn doesn't hit
   worst-case paths.
   *Done when:* adversarial workloads force each allocator's longest path, an analytical per-operation bound
@@ -185,9 +194,9 @@ scorecard updated.
   - `footprint.stack_mm_validate` well below 12,960 B;
   - control structure −1.5 KB (pool table gone);
   - init path shrinks toward G3.
-- [ ] **Step 5. Layout and alignment (G1, G2).**
+- [x] **Step 5. Layout and alignment (G1, G2).** Done: everything below except 32 B ≤ 92 ticks (it ties rlsf).
   - 16 B natural alignment via block granularity (#5, #34);
-  - padded aligned allocation, prototyped behind an option (#35);
+  - padded aligned allocation (#35); prototyped behind an option, then made the only `mm_memalign`;
   - configurable control structure (#20, #36);
   - max block size (#12, #15);
   - pool size rounding (#4).
@@ -202,6 +211,12 @@ scorecard updated.
   - `mcu_queue` control share well below 12.3%.
 
   This is the step where memoman should overtake rlsf.
+
+  Result: `MEMOMAN_ALIGN`, `MEMOMAN_SL_LOG2` and `MEMOMAN_MAX_BLOCK_LOG2` in `memoman.c`; `make check` and
+  `make check-wasm` run the suite and fuzzer under word alignment, 16 classes/tier and a 64 KiB max block
+  (`scripts/layouts.sh`). The small layout skips 15 tests that need 64 KiB pools or requests (#37 would lift
+  that); the test heap is built from several pools when the max block is small. `malloc_align16_pct` 100 in
+  `frame_loop` and `doc_store`. Padding costs memory: `doc_store` peak +1.4%. Numbers: G1, G2, scorecard.
 - [ ] **Step 6. Packaging and features.**
   - library target (#10);
   - CI additions (#11: 32-bit build, short soak, branch coverage);
@@ -248,10 +263,10 @@ scorecard updated.
 
 ### Correctness and usability
 
-- [ ] **4. Pool sizes are not rounded down.** Step 5. Confirmed.
+- [x] **4. Pool sizes are not rounded down.** Fixed in step 5: any size, end rounded down; start word-aligned.
   `mm_create_with_pool(arena, 1000003)` fails instead of aligning the size down. `mm_pool_overhead()` claims
   alignment slack that is never used.
-- [ ] **5. `malloc` alignment is only 8 bytes on 64-bit.** Step 5; design in #34; goal G1. Confirmed: about
+- [x] **5. `malloc` alignment is only 8 bytes on 64-bit.** Fixed in step 5 (#34): 16 B. Confirmed: about
   50% of results are not 16-aligned (`malloc_align16_pct`: frame_loop 50.1%, doc_store 46.2%).
   That's unsafe as a malloc replacement for SSE types and `long double` (`max_align_t` = 16). Default to
   16 on 64-bit, with 8 as a configuration option (#20).
@@ -270,7 +285,7 @@ scorecard updated.
   ~~`mm_get_mapping_indices` / `mm_get_mapping_search_indices` are exported for tests but not declared in the
   public header.~~ Deleted in step 4: the tests call the static functions. `tlsf_t` / `pool_t` clash with any other TLSF header in the same project; the comparison
   harness had to isolate memoman from Conte's TLSF for exactly this reason.
-- [ ] **12. Max block size is a fixed 4 GiB** (`FL_INDEX_MAX = 32`). Step 5, configurable via #20.
+- [x] **12. Max block size is a fixed 4 GiB** (`FL_INDEX_MAX = 32`). Fixed in step 5: `MEMOMAN_MAX_BLOCK_LOG2`.
 - [x] **13. `mm_validate` needs ~13 KB of stack.** Fixed in step 4: 64 B, free blocks matched by count and
   address hash. Confirmed: `-fstack-usage` reports 12,960 bytes,
   tracked as `footprint.stack_mm_validate`.
@@ -284,8 +299,9 @@ scorecard updated.
   two O(n) validations. A whole-heap reset only helps a heap that holds nothing persistent (`frame_loop` mixes
   persistent and per-frame data, and a per-frame heap is better served by a bump allocator). Low priority:
   a real O(pools) reset if it falls out of #19 for free, otherwise rename it to `mm_is_empty`.
-- [ ] **15. `mm_block_size_max()` overstates the largest allocation.** Step 5. Confirmed.
-  It reports 4,294,967,288, but the largest `mm_malloc` that succeeds (4 GiB pool, binary search) is
+- [x] **15. `mm_block_size_max()` overstates the largest allocation.** Fixed in step 5; `test_regress_pool_size`
+  checks that max succeeds on a max-size pool and max + 1 fails. Confirmed:
+  it reported 4,294,967,288, but the largest `mm_malloc` that succeeds (4 GiB pool, binary search) is
   4,227,858,432 (2^32 − 2^26), because good-fit rounding pushes anything above that past the last tier.
   Report the real limit.
 - [x] **28. Behaviour and complexity contract is undocumented.** Done in step 4, in `memoman.h`.
@@ -358,7 +374,8 @@ changes structurally: pool tracking (#19), layout configuration (#20, #36), alig
   - `mm_validate(alloc)` walks every pool through the list, which also removes the big count tables (#13).
   - It's the list, not Conte-style self-describing pools, because `mm_validate(alloc)` and
     `mm_get_pool_for_ptr` need to enumerate the allocator's pools.
-- [ ] **20. Compile-time layout configuration.** Step 5; design in #36; goal G2.
+- [x] **20. Compile-time layout configuration.** Done in step 5 (word or 16 B alignment, 16/32 classes,
+  max block); every layout runs in both gates.
   Alignment, second-level classes per tier and the maximum block size are hard-coded. The control structure
   is 8,072 B on 64-bit and 3,956 B on Cortex-M, where code is only ~3.8 KB, so it dominates the footprint.
   Expose:
@@ -399,18 +416,20 @@ Ideas taken from reading rlsf (Appendix C), each tied to the item it changes.
 - [x] **33. rlsf-style benchmark and README charts.** Done: `bench/stress.c` (a C port of rlsf's stress
   benchmark, plus a natural-alignment mode), violin and code-size SVGs in `docs/bench/`, `make bench-compare`,
   and a CI job. Results: Appendix B. The `align`, `capacity` and `tail` modes followed in step 2 (G5).
-- [ ] **34. Alignment by block granularity, not header size.** Step 5; the design for #5; goal G1.
+- [x] **34. Alignment by block granularity, not header size.** Done in step 5: 16 B cost 129 → 77 ticks.
   rlsf makes every block a multiple of `GRANULARITY` (4 words) with a half-granularity header, so payloads
   come out aligned. For us: keep the 8-byte header, make block sizes multiples of 16 and start blocks at
   8 mod 16. Every payload is then 16-byte aligned with no extra header bytes.
   Target: `malloc_align16_pct` 100, 16 B cost ≤ 82 ticks, capacity unchanged.
-- [ ] **35. Aligned allocation without a gap block.** Step 5, prototyped behind an option; goals G1 and G3.
+- [x] **35. Aligned allocation without a gap block.** Done in step 5: 32 B 120 → 101–105 (rlsf 101–103), code
+  −112 B (wasm32 −406 B), `free_blocks_per_call` 0.264 → −0.147, `doc_store` peak +1.4%. The tag is the
+  word before the result, holding the block address with the FREE bit set.
   Instead of splitting off a leading free block, rlsf pads the payload and stores a back-pointer to the
   header just before it (`UsedBlockPad`). That's one bucket search sized `size + align − granularity/2`, with
   no fragment per call (today: +0.37 free blocks per `memalign`), at the cost of up to `align − 16` bytes of
   padding. `mm_free` must then find the header from the pointer, via a flag bit or a fixed pad slot.
   Keep it only if 32 B cost ≤ 92 ticks and `memalign_cost` improves on the dashboard.
-- [ ] **36. Small configurable control structure.** Step 5; the design for #20; goal G2.
+- [x] **36. Small configurable control structure.** Done in step 5: 1,232 B for a 64 KiB max block.
   rlsf takes `FLLEN`, `SLLEN` and the bitmap integer widths as parameters (`Tlsf<u16, u16, 12, 16>` is about
   800 B on 32-bit, against our 3,956 B on Cortex-M). It keeps no pool table: a permanently used sentinel
   block ends each pool. Ours spends ~1.5 KB on `pools[32]`, which #19 removes.

@@ -72,7 +72,9 @@ static int intact(const slot_t* s) {
 static int run_seed(uint64_t seed, uint8_t* mem, size_t* ops_done, size_t* null_returns) {
   size_t op = 0;
   rs = seed * 0x9E3779B97F4A7C15ull + 1;
-  mm_t mm = mm_create_with_pool(mem, mm_size() + POOL_BYTES);
+  /* Pools stay within the configuration's largest block (MEMOMAN_MAX_BLOCK_LOG2). */
+  const size_t pool_bytes = POOL_BYTES < mm_block_size_max() ? POOL_BYTES : mm_block_size_max();
+  mm_t mm = mm_create_with_pool(mem, mm_size() + pool_bytes);
   if (!mm) FAIL("mm_create_with_pool failed");
 
   mm_pool_t extra[NPOOLS] = {0};
@@ -85,8 +87,9 @@ static int run_seed(uint64_t seed, uint8_t* mem, size_t* ops_done, size_t* null_
     if (k < 3) { /* add or remove an extra pool */
       int i = (int)(rnd() % (NPOOLS - 1)) + 1;
       if (!extra[i]) {
-        size_t off = mm_size() + POOL_BYTES * (size_t)i;
-        size_t sz = POOL_BYTES - (size_t)(rnd() % 64) * 8;
+        /* Any word-aligned start and any size: add_pool rounds (#4). */
+        size_t off = mm_size() + POOL_BYTES * (size_t)i + sizeof(size_t) * (rnd() % 4);
+        size_t sz = pool_bytes - 64 - (size_t)(rnd() % 512);
         extra[i] = mm_add_pool(mm, mem + off, sz);
         if (!extra[i]) FAIL("mm_add_pool failed");
       } else {

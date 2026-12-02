@@ -32,6 +32,9 @@
 **
 ** Free block:
 **   [prev_phys] [ size|flags ] [ next_free ] [ prev_free ] [ payload slack ]
+**
+** Payloads are ALIGNMENT-aligned: a size word sits one word before an aligned address, and every block size
+** plus its size word is a multiple of ALIGNMENT, so the next payload is aligned too (#34).
 */
 
 typedef struct tlsf_block_t {
@@ -60,8 +63,32 @@ struct mm_pool {
 #define TLSF_PREV_FREE    (size_t)2
 #define TLSF_SIZE_MASK    (~(TLSF_BLOCK_FREE | TLSF_PREV_FREE))
 
-/* Default alignment (TLSF uses ALIGN_SIZE; we key off size_t). */
-#define ALIGNMENT         sizeof(size_t)
+/*
+** Configuration (compile-time; every setting is tested in `make check`):
+**   MEMOMAN_ALIGN           alignment of every allocation: a power of two, at least sizeof(size_t).
+**                           Default 2 * sizeof(size_t): 16 on 64-bit (malloc's max_align_t), 8 on 32-bit.
+**   MEMOMAN_SL_LOG2         log2 of the size classes per power of two: 5 (32 classes, default) or 4.
+**   MEMOMAN_MAX_BLOCK_LOG2  blocks are smaller than 2^this: default 32 on 64-bit, 30 on 32-bit. A smaller
+**                           value shrinks the control structure (e.g. 16 for pools under 64 KiB).
+** The control structure on 64-bit is 6,288 B by default, 1,232 B with MAX_BLOCK_LOG2 16 and SL_LOG2 4.
+*/
+#ifndef MEMOMAN_ALIGN
+#define MEMOMAN_ALIGN (2 * sizeof(size_t))
+#endif
+#ifndef MEMOMAN_SL_LOG2
+#define MEMOMAN_SL_LOG2 5
+#endif
+#ifndef MEMOMAN_MAX_BLOCK_LOG2
+#if UINTPTR_MAX > 0xffffffffu
+#define MEMOMAN_MAX_BLOCK_LOG2 32
+#else
+#define MEMOMAN_MAX_BLOCK_LOG2 30
+#endif
+#endif
+
+#define ALIGNMENT ((size_t)(MEMOMAN_ALIGN))
+/* The smallest block size >= s whose payload keeps the next one aligned (24, 40, 56, ... on 64-bit). */
+#define BLOCK_ROUND(s) ((((s) + BLOCK_HEADER_OVERHEAD + ALIGNMENT - 1) & ~(ALIGNMENT - 1)) - BLOCK_HEADER_OVERHEAD)
 
 /* Derived minimum payload required for a free block (TLSF 3.1 semantics):
 ** - `next_free`/`prev_free` stored at payload start (2 pointers).
@@ -70,22 +97,24 @@ struct mm_pool {
 #define MM_FREELIST_LINKS_BYTES (2 * sizeof(void*))
 #define MM_PREV_PHYS_FOOTER_BYTES (sizeof(void*))
 #define MM_MIN_FREE_PAYLOAD_BYTES (MM_FREELIST_LINKS_BYTES + MM_PREV_PHYS_FOOTER_BYTES)
-#define TLSF_MIN_BLOCK_SIZE ((MM_MIN_FREE_PAYLOAD_BYTES + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1))
+#define TLSF_MIN_BLOCK_SIZE BLOCK_ROUND(MM_MIN_FREE_PAYLOAD_BYTES)
 
-/* What a pool spends on itself: its header, the first block's size word and the epilogue. */
-#define POOL_OVERHEAD (sizeof(struct mm_pool) + 2 * BLOCK_HEADER_OVERHEAD)
+/* The block size for a request of `size` bytes (at most ALLOC_SIZE_MAX, so this cannot overflow). */
+static inline size_t align_size(size_t size) {
+  return size < TLSF_MIN_BLOCK_SIZE ? TLSF_MIN_BLOCK_SIZE : BLOCK_ROUND(size);
+}
 
-/* TLSF-style mapping configuration (defaults match TLSF 3.1). */
-#define SL_INDEX_COUNT_LOG2 5
+/* What a pool spends on itself, at most, when its size is a multiple of ALIGNMENT: the header, padding up
+** to the first aligned payload, the first block's size word and the epilogue. */
+#define POOL_OVERHEAD (sizeof(struct mm_pool) + ALIGNMENT + BLOCK_HEADER_OVERHEAD)
+
+/* TLSF mapping: SL_INDEX_COUNT classes per power of two, linear below SMALL_BLOCK_SIZE. */
+#define SL_INDEX_COUNT_LOG2 MEMOMAN_SL_LOG2
 #define SL_INDEX_COUNT (1 << SL_INDEX_COUNT_LOG2)
-#if UINTPTR_MAX > 0xffffffffu
-#define FL_INDEX_MAX 32
-#else
-#define FL_INDEX_MAX 30
-#endif
+#define FL_INDEX_MAX MEMOMAN_MAX_BLOCK_LOG2
 #define MM_ALIGN_SHIFT \
-  ((ALIGNMENT == 1) ? 0 : (ALIGNMENT == 2) ? 1 : (ALIGNMENT == 4) ? 2 : \
-   (ALIGNMENT == 8) ? 3 : (ALIGNMENT == 16) ? 4 : (ALIGNMENT == 32) ? 5 : -1)
+  ((ALIGNMENT == 4) ? 2 : (ALIGNMENT == 8) ? 3 : (ALIGNMENT == 16) ? 4 : (ALIGNMENT == 32) ? 5 : \
+   (ALIGNMENT == 64) ? 6 : -1)
 #define FL_INDEX_SHIFT (SL_INDEX_COUNT_LOG2 + MM_ALIGN_SHIFT)
 #define FL_INDEX_COUNT (FL_INDEX_MAX - FL_INDEX_SHIFT + 1)
 
@@ -98,8 +127,12 @@ struct mm_allocator {
   mm_pool_t pools; /* in the order they were added */
 };
 
+/* A pool: its header, then the first block, whose payload is the first aligned address after the header and
+** the block's size word. `end` is aligned, and the epilogue's size word sits just before it. */
 static inline tlsf_block_t* pool_first_block(mm_pool_t pool) {
-  return (tlsf_block_t*)((char*)pool + sizeof(struct mm_pool));
+  const uintptr_t payload =
+    ((uintptr_t)pool + sizeof(struct mm_pool) + BLOCK_HEADER_OVERHEAD + ALIGNMENT - 1) & ~(uintptr_t)(ALIGNMENT - 1);
+  return (tlsf_block_t*)(payload - BLOCK_HEADER_OVERHEAD);
 }
 
 static inline tlsf_block_t* pool_epilogue(mm_pool_t pool) {
@@ -108,25 +141,25 @@ static inline tlsf_block_t* pool_epilogue(mm_pool_t pool) {
 
 static const size_t SMALL_BLOCK_SIZE = (size_t)1 << FL_INDEX_SHIFT;
 static const size_t BLOCK_SIZE_MAX = (size_t)1 << FL_INDEX_MAX;
+/* The largest request: mapping_search rounds a request up to the next size class, so one in the last
+** class's top step would leave the tables. */
+static const size_t ALLOC_SIZE_MAX =
+  (((size_t)1 << FL_INDEX_MAX) - ((size_t)1 << (FL_INDEX_MAX - SL_INDEX_COUNT_LOG2 - 1)) + BLOCK_HEADER_OVERHEAD) /
+    ALIGNMENT * ALIGNMENT - BLOCK_HEADER_OVERHEAD;
 
 /* Compile-time invariants. */
 MM_STATIC_ASSERT((ALIGNMENT & (ALIGNMENT - 1)) == 0, alignment_power_of_two);
-MM_STATIC_ASSERT(ALIGNMENT >= sizeof(void*), alignment_ge_pointer);
+MM_STATIC_ASSERT(ALIGNMENT >= sizeof(size_t), alignment_ge_size_t);
 MM_STATIC_ASSERT(MM_ALIGN_SHIFT >= 0, alignment_shift_supported);
+MM_STATIC_ASSERT(SL_INDEX_COUNT_LOG2 >= 1 && SL_INDEX_COUNT_LOG2 <= 5, sl_log2_supported);
+MM_STATIC_ASSERT(FL_INDEX_COUNT >= 2 && FL_INDEX_MAX < (int)(sizeof(size_t) * 8), max_block_supported);
 MM_STATIC_ASSERT(BLOCK_HEADER_OVERHEAD == sizeof(size_t), header_overhead_is_size);
 MM_STATIC_ASSERT(BLOCK_START_OFFSET == BLOCK_HEADER_OVERHEAD, payload_starts_after_size);
 MM_STATIC_ASSERT(offsetof(tlsf_block_t, next_free) == BLOCK_START_OFFSET, freelist_links_in_payload);
 MM_STATIC_ASSERT(offsetof(tlsf_block_t, prev_free) == (BLOCK_START_OFFSET + sizeof(void*)), freelist_prev_in_payload);
-MM_STATIC_ASSERT((TLSF_MIN_BLOCK_SIZE % ALIGNMENT) == 0, min_block_aligned);
-MM_STATIC_ASSERT(TLSF_MIN_BLOCK_SIZE >= (2 * sizeof(void*)), min_block_has_freelist_links);
-MM_STATIC_ASSERT(TLSF_MIN_BLOCK_SIZE >= (3 * sizeof(void*)), min_block_has_prev_footer);
+MM_STATIC_ASSERT(TLSF_MIN_BLOCK_SIZE >= (3 * sizeof(void*)), min_block_has_links_and_prev_footer);
 MM_STATIC_ASSERT(SL_INDEX_COUNT <= (sizeof(unsigned int) * 8), sl_bitmap_fits_uint);
 MM_STATIC_ASSERT(FL_INDEX_COUNT <= (sizeof(unsigned int) * 8), fl_bitmap_fits_uint);
-MM_STATIC_ASSERT((sizeof(struct mm_pool) % ALIGNMENT) == 0, pool_header_keeps_alignment);
-
-static inline size_t align_size(size_t size) {
-  return (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
-}
 
 /*
 ** Bit operations (ffs/fls).
@@ -297,8 +330,17 @@ static inline void* block_to_user(tlsf_block_t* block) {
   return (void*)((char*)block + BLOCK_START_OFFSET);
 }
 
+/* An mm_memalign result can sit past the start of its block's payload (padding). The word before it then
+** holds the block's address tagged with TLSF_BLOCK_FREE, a bit a used block's own size word never has. */
 static inline tlsf_block_t* user_to_block(void* ptr) {
+  const size_t word = *(size_t*)((char*)ptr - BLOCK_HEADER_OVERHEAD);
+  if (word & TLSF_BLOCK_FREE) return (tlsf_block_t*)(word & ~TLSF_BLOCK_FREE);
   return (tlsf_block_t*)((char*)ptr - BLOCK_START_OFFSET);
+}
+
+/* Usable bytes from ptr to the end of its block (less than the block when ptr is padded). */
+static inline size_t user_size(tlsf_block_t* block, void* ptr) {
+  return block_size(block) - (size_t)((char*)ptr - (char*)block_to_user(block));
 }
 
 
@@ -487,8 +529,8 @@ int mm_validate(mm_t ctrl) {
 }
 
 int mm_validate_pool(mm_pool_t p) {
-  if (!p || (uintptr_t)p % ALIGNMENT || (uintptr_t)p->end % ALIGNMENT) return 0;
-  if ((uintptr_t)p->end < (uintptr_t)p + POOL_OVERHEAD + TLSF_MIN_BLOCK_SIZE) return 0;
+  if (!p || (uintptr_t)p % sizeof(size_t) || (uintptr_t)p->end % ALIGNMENT) return 0;
+  if ((uintptr_t)p->end < (uintptr_t)pool_first_block(p) + 2 * BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE) return 0;
   tlsf_block_t* epilogue = pool_epilogue(p);
   if (epilogue->size & ~TLSF_PREV_FREE) return 0; /* size 0 and used */
 
@@ -501,7 +543,7 @@ int mm_validate_pool(mm_pool_t p) {
     if (prev_free && (block_prev(block) != prev || block_is_free(block))) return 0;
     if (block == epilogue) return 1;
     const size_t size = block_size(block);
-    if (size % ALIGNMENT || size < TLSF_MIN_BLOCK_SIZE) return 0;
+    if ((size + BLOCK_HEADER_OVERHEAD) % ALIGNMENT || size < TLSF_MIN_BLOCK_SIZE) return 0;
     if (size > (size_t)((char*)epilogue - (char*)block) - BLOCK_HEADER_OVERHEAD) return 0;
   }
 }
@@ -518,7 +560,7 @@ int mm_check_pool(mm_pool_t pool) {
 ** Public API.
 */
 mm_t mm_create(void* mem) {
-  if (!mem || (uintptr_t)mem % ALIGNMENT) return NULL;
+  if (!mem || (uintptr_t)mem % sizeof(size_t)) return NULL;
   mm_t ctrl = (mm_t)mem;
   memset(ctrl, 0, sizeof(*ctrl));
   control_construct(ctrl);
@@ -559,24 +601,25 @@ mm_pool_t mm_get_pool_for_ptr(mm_t ctrl, const void* ptr) {
 }
 
 mm_pool_t mm_add_pool(mm_t ctrl, void* mem, size_t bytes) {
-  if (!ctrl || !mem) return NULL;
-  if ((uintptr_t)mem % ALIGNMENT || bytes % ALIGNMENT) return NULL;
-  if (bytes < POOL_OVERHEAD + TLSF_MIN_BLOCK_SIZE) return NULL;
+  if (!ctrl || !mem || (uintptr_t)mem % sizeof(size_t) || bytes > UINTPTR_MAX - (uintptr_t)mem) return NULL;
+  /* The pool ends at the last aligned address in the buffer; any bytes after it stay unused. */
+  const uintptr_t start = (uintptr_t)mem, end = (start + bytes) & ~(uintptr_t)(ALIGNMENT - 1);
+  const uintptr_t first = (uintptr_t)pool_first_block(mem);
+  if (end < first + 2 * BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE) return NULL;
   /* The main block must fit a size class: a larger one maps past the bucket tables. */
-  if (bytes - POOL_OVERHEAD > BLOCK_SIZE_MAX - ALIGNMENT) return NULL;
+  if (end - first - 2 * BLOCK_HEADER_OVERHEAD >= BLOCK_SIZE_MAX) return NULL;
 
   /* Refuse overlap with any pool of this allocator; append, so mm_get_pool returns the first pool. */
-  const uintptr_t start = (uintptr_t)mem, end = start + bytes;
   mm_pool_t* link = &ctrl->pools;
   for (; *link; link = &(*link)->next) {
     if (start < (uintptr_t)(*link)->end && end > (uintptr_t)*link) return NULL;
   }
   mm_pool_t pool = mem;
   pool->next = NULL;
-  pool->end = (char*)mem + bytes;
+  pool->end = (char*)end;
   *link = pool;
   pool_init_blocks(ctrl, pool);
-  ctrl->total_pool_size += bytes;
+  ctrl->total_pool_size += end - start;
   return pool;
 }
 
@@ -595,13 +638,9 @@ int mm_remove_pool(mm_t ctrl, mm_pool_t pool) {
 }
 
 void* mm_malloc(mm_t ctrl, size_t bytes) {
-  if (!ctrl || bytes == 0) return NULL;
-
-  if (bytes < TLSF_MIN_BLOCK_SIZE) bytes = TLSF_MIN_BLOCK_SIZE;
-  /* Bounded before rounding, so align_size cannot overflow; rounding can still reach BLOCK_SIZE_MAX. */
-  if (bytes >= BLOCK_SIZE_MAX) return NULL;
+  /* Bounded before rounding, so align_size cannot overflow and the search stays within the tables. */
+  if (!ctrl || bytes == 0 || bytes > ALLOC_SIZE_MAX) return NULL;
   bytes = align_size(bytes);
-  if (bytes >= BLOCK_SIZE_MAX) return NULL;
 
   tlsf_block_t* block = block_locate_free(ctrl, bytes);
   return block_prepare_used(ctrl, block, bytes);
@@ -629,13 +668,12 @@ void* mm_realloc(mm_t ctrl, void* ptr, size_t size) {
   if ((uintptr_t)ptr % ALIGNMENT != 0) return NULL;
 
   tlsf_block_t* block = user_to_block(ptr);
-  size_t current_size = block_size(block);
+  const size_t current_size = user_size(block, ptr);
+  const int padded = ptr != block_to_user(block);
 
   /* Same bounds as mm_malloc; on failure the original block is left untouched. */
-  if (size >= BLOCK_SIZE_MAX) return NULL;
-  size_t adjusted_size = (size < TLSF_MIN_BLOCK_SIZE) ? TLSF_MIN_BLOCK_SIZE : size;
-  adjusted_size = align_size(adjusted_size);
-  if (adjusted_size >= BLOCK_SIZE_MAX) return NULL;
+  if (size > ALLOC_SIZE_MAX) return NULL;
+  const size_t adjusted_size = align_size(size);
 
   tlsf_block_t* next = block_next(block);
   size_t combined = current_size + BLOCK_HEADER_OVERHEAD + block_size(next);
@@ -646,7 +684,7 @@ void* mm_realloc(mm_t ctrl, void* ptr, size_t size) {
   ** The pool epilogue (size 0, marked used) naturally forces the move branch,
   ** so multi-pool safety is retained without explicit boundary checks.
   */
-  if (adjusted_size > current_size && (!block_is_free(next) || adjusted_size > combined)) {
+  if (padded || (adjusted_size > current_size && (!block_is_free(next) || adjusted_size > combined))) {
     void* new_ptr = mm_malloc(ctrl, size);
     if (new_ptr) {
       size_t copy_size = (current_size < size) ? current_size : size;
@@ -667,78 +705,26 @@ void* mm_realloc(mm_t ctrl, void* ptr, size_t size) {
 }
 
 void* mm_memalign(mm_t ctrl, size_t align, size_t bytes) {
-  if (!ctrl) return NULL;
-  if (align == 0 || (align & (align - 1)) != 0) return NULL; /* must be power of two */
-  if (bytes == 0) return NULL;
-
-  /* If alignment is <= default alignment, regular malloc suffices. */
+  if (!ctrl || bytes == 0 || align == 0 || (align & (align - 1))) return NULL; /* align: a power of two */
   if (align <= ALIGNMENT) return mm_malloc(ctrl, bytes);
+  /* Bounded first, so the sum below can't overflow. An alignment of BLOCK_SIZE_MAX can never be met. */
+  if (bytes > ALLOC_SIZE_MAX || align >= BLOCK_SIZE_MAX) return NULL;
+  const size_t size = align_size(bytes);
 
-  /* Bound both inputs before any arithmetic: then every sum below stays under 4 * BLOCK_SIZE_MAX and cannot
-  ** overflow. An alignment of BLOCK_SIZE_MAX or more can never be satisfied. */
-  if (bytes >= BLOCK_SIZE_MAX || align >= BLOCK_SIZE_MAX) return NULL;
-  size_t requested_size = (bytes < TLSF_MIN_BLOCK_SIZE) ? TLSF_MIN_BLOCK_SIZE : bytes;
-  requested_size = align_size(requested_size);
-
-  const size_t gap_minimum = BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE;
-  const size_t align_mask = align - 1;
-  size_t aligned_size = (requested_size + align + gap_minimum + align_mask) & ~align_mask;
-  if (aligned_size >= BLOCK_SIZE_MAX) return NULL;
-
-  tlsf_block_t* block = block_locate_free(ctrl, aligned_size);
+  /* Pad inside one block rather than splitting off a gap block (#35): find room for the worst padding, then
+  ** tag the word before the result so mm_free finds the block. */
+  tlsf_block_t* const block = block_locate_free(ctrl, size + align - ALIGNMENT);
   if (!block) return NULL;
-
-  size_t orig_size = block_size(block);
-  uintptr_t user_addr = (uintptr_t)block_to_user(block);
-  uintptr_t aligned_user = (user_addr + (align - 1)) & ~(align - 1);
-  size_t gap = (size_t)(aligned_user - user_addr);
-
-  if (gap && gap < gap_minimum) {
-    size_t gap_remain = gap_minimum - gap;
-    size_t offset = (gap_remain > align) ? gap_remain : align;
-    uintptr_t next_aligned = aligned_user + offset;
-    aligned_user = (next_aligned + (align - 1)) & ~(align - 1);
-    gap = (size_t)(aligned_user - user_addr);
-  }
-
-  tlsf_block_t* aligned_block = block;
-
-  if (gap) {
-    if (gap < gap_minimum) {
-      insert_free_block(ctrl, block);
-      return NULL;
-    }
-
-    size_t prefix_payload = gap - BLOCK_HEADER_OVERHEAD;
-    block_set_size(block, prefix_payload);
-    block_set_free(block);
-
-    aligned_block = (tlsf_block_t*)((char*)block + gap);
-    aligned_block->size = 0;
-    size_t aligned_payload = orig_size - gap;
-    block_set_size(aligned_block, aligned_payload);
-    block_set_free(aligned_block);
-    block_set_prev_free(aligned_block);
-    block_set_prev(aligned_block, block);
-
-    tlsf_block_t* next = block_link_next(aligned_block);
-    block_set_prev_free(next);
-
-    insert_free_block(ctrl, block);
-  }
-
-  if (block_size(aligned_block) < requested_size) {
-    insert_free_block(ctrl, aligned_block);
-    return NULL;
-  }
-
-  return block_prepare_used(ctrl, aligned_block, requested_size);
+  char* const payload = block_to_user(block);
+  char* const user = (char*)(((uintptr_t)payload + align - 1) & ~(uintptr_t)(align - 1));
+  block_prepare_used(ctrl, block, (size_t)(user - payload) + size);
+  if (user != payload) *(size_t*)(user - BLOCK_HEADER_OVERHEAD) = (size_t)block | TLSF_BLOCK_FREE;
+  return user;
 }
 
 size_t mm_block_size(void* ptr) {
   if (!ptr) return 0;
-  tlsf_block_t* block = user_to_block(ptr);
-  return block_size(block);
+  return user_size(user_to_block(ptr), ptr);
 }
 
 size_t mm_size(void) {
@@ -754,8 +740,7 @@ size_t mm_block_size_min(void) {
 }
 
 size_t mm_block_size_max(void) {
-  /* Must be < BLOCK_SIZE_MAX and remain aligned after rounding. */
-  return BLOCK_SIZE_MAX - ALIGNMENT;
+  return ALLOC_SIZE_MAX;
 }
 
 size_t mm_pool_overhead(void) {
