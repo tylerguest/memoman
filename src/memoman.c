@@ -834,13 +834,12 @@ pool_t mm_add_pool(tlsf_t tlsf, void* mem, size_t bytes) {
   uintptr_t start_addr = (uintptr_t)mem;
   if ((start_addr % ALIGNMENT) != 0) return NULL;
   if ((bytes % ALIGNMENT) != 0) return NULL;
+  /* The main block (pool minus its header and the epilogue) must fit a size class: a larger one maps past
+  ** the bucket tables. */
+  if (bytes - 2 * BLOCK_HEADER_OVERHEAD > BLOCK_SIZE_MAX - ALIGNMENT) return NULL;
 
   char* pool_start = (char*)mem;
   size_t aligned_bytes = bytes;
-
-  /* Ensure alignment does not eat too much space. */
-  if (aligned_bytes < overhead + TLSF_MIN_BLOCK_SIZE) return NULL;
-
   char* pool_end = pool_start + aligned_bytes;
 
   uintptr_t pool_start_addr = (uintptr_t)pool_start;
@@ -944,8 +943,8 @@ void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   if (!ctrl || bytes == 0) return NULL;
 
   if (bytes < TLSF_MIN_BLOCK_SIZE) bytes = TLSF_MIN_BLOCK_SIZE;
+  /* Bounded before rounding, so align_size cannot overflow; rounding can still reach BLOCK_SIZE_MAX. */
   if (bytes >= BLOCK_SIZE_MAX) return NULL;
-  if (bytes > SIZE_MAX - (ALIGNMENT - 1)) return NULL;
   bytes = align_size(bytes);
   if (bytes >= BLOCK_SIZE_MAX) return NULL;
 
@@ -979,8 +978,9 @@ void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
   tlsf_block_t* block = user_to_block(ptr);
   size_t current_size = block_size(block);
 
+  /* Same bounds as mm_malloc; on failure the original block is left untouched. */
+  if (size >= BLOCK_SIZE_MAX) return NULL;
   size_t adjusted_size = (size < TLSF_MIN_BLOCK_SIZE) ? TLSF_MIN_BLOCK_SIZE : size;
-  if (adjusted_size > SIZE_MAX - (ALIGNMENT - 1)) return NULL;
   adjusted_size = align_size(adjusted_size);
   if (adjusted_size >= BLOCK_SIZE_MAX) return NULL;
 
@@ -1022,25 +1022,15 @@ void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
   /* If alignment is <= default alignment, regular malloc suffices. */
   if (align <= ALIGNMENT) return mm_malloc(tlsf, bytes);
 
-  /* Normalize requested size. */
+  /* Bound both inputs before any arithmetic: then every sum below stays under 4 * BLOCK_SIZE_MAX and cannot
+  ** overflow. An alignment of BLOCK_SIZE_MAX or more can never be satisfied. */
+  if (bytes >= BLOCK_SIZE_MAX || align >= BLOCK_SIZE_MAX) return NULL;
   size_t requested_size = (bytes < TLSF_MIN_BLOCK_SIZE) ? TLSF_MIN_BLOCK_SIZE : bytes;
   requested_size = align_size(requested_size);
 
   const size_t gap_minimum = BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE;
-  if (requested_size >= BLOCK_SIZE_MAX) return NULL;
-
-  size_t aligned_size = requested_size;
-  if (requested_size && align > ALIGNMENT) {
-    if (requested_size > SIZE_MAX - align) return NULL;
-    size_t size_with_gap = requested_size + align;
-    if (size_with_gap > SIZE_MAX - gap_minimum) return NULL;
-    size_with_gap += gap_minimum;
-
-    size_t align_mask = align - 1;
-    if (size_with_gap > SIZE_MAX - align_mask) return NULL;
-    aligned_size = (size_with_gap + align_mask) & ~align_mask;
-  }
-
+  const size_t align_mask = align - 1;
+  size_t aligned_size = (requested_size + align + gap_minimum + align_mask) & ~align_mask;
   if (aligned_size >= BLOCK_SIZE_MAX) return NULL;
 
   tlsf_block_t* block = block_locate_free(ctrl, aligned_size);
