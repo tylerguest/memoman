@@ -1,0 +1,110 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1100 624' width='1100' height='624' font-family='-apple-system, Segoe UI, Helvetica, Arial, sans-serif'>
+<rect width='1100' height='624' fill='#ffffff'/>
+<line x1='170.0' y1='16' x2='170.0' y2='496' stroke='#d4d4d8' stroke-dasharray='2 4'/>
+<text x='170.0' y='514' font-size='13' fill='#1d1d1f' text-anchor='middle'>0</text>
+<line x1='342.0' y1='16' x2='342.0' y2='496' stroke='#d4d4d8' stroke-dasharray='2 4'/>
+<text x='342.0' y='514' font-size='13' fill='#1d1d1f' text-anchor='middle'>20</text>
+<line x1='514.0' y1='16' x2='514.0' y2='496' stroke='#d4d4d8' stroke-dasharray='2 4'/>
+<text x='514.0' y='514' font-size='13' fill='#1d1d1f' text-anchor='middle'>40</text>
+<line x1='686.0' y1='16' x2='686.0' y2='496' stroke='#d4d4d8' stroke-dasharray='2 4'/>
+<text x='686.0' y='514' font-size='13' fill='#1d1d1f' text-anchor='middle'>60</text>
+<line x1='858.0' y1='16' x2='858.0' y2='496' stroke='#d4d4d8' stroke-dasharray='2 4'/>
+<text x='858.0' y='514' font-size='13' fill='#1d1d1f' text-anchor='middle'>80</text>
+<line x1='1030.0' y1='16' x2='1030.0' y2='496' stroke='#d4d4d8' stroke-dasharray='2 4'/>
+<text x='1030.0' y='514' font-size='13' fill='#1d1d1f' text-anchor='middle'>100</text>
+<line x1='170' y1='16' x2='170' y2='496' stroke='#1d1d1f'/>
+<line x1='170' y1='496' x2='1030' y2='496' stroke='#1d1d1f'/>
+<text x='600.0' y='536' font-size='13' fill='#1d1d1f' text-anchor='middle'>% of the arena handed out before the first failure (higher is better)</text>
+<text x='158' y='61.0' font-size='14' fill='#1d1d1f' text-anchor='end' font-weight='700'>memoman</text>
+<rect x='170' y='23.0' width='107.2' height='10' fill='#d8433b'/>
+<text x='282.2' y='32.0' font-size='10' fill='#6b6b70'>12.5</text>
+<rect x='170' y='34.0' width='514.4' height='10' fill='#e3893a'/>
+<text x='689.4' y='43.0' font-size='10' fill='#6b6b70'>59.8</text>
+<rect x='170' y='45.0' width='699.7' height='10' fill='#c9a227'/>
+<text x='874.7' y='54.0' font-size='10' fill='#6b6b70'>81.4</text>
+<rect x='170' y='56.0' width='718.7' height='10' fill='#2fa37a'/>
+<text x='893.7' y='65.0' font-size='10' fill='#6b6b70'>83.6</text>
+<rect x='170' y='67.0' width='744.8' height='10' fill='#3a6fd8'/>
+<text x='919.8' y='76.0' font-size='10' fill='#6b6b70'>86.6</text>
+<rect x='170' y='78.0' width='748.6' height='10' fill='#a64fc4'/>
+<text x='923.6' y='87.0' font-size='10' fill='#6b6b70'>87.0</text>
+<text x='158' y='141.0' font-size='14' fill='#1d1d1f' text-anchor='end'>Conte TLSF</text>
+<rect x='170' y='103.0' width='109.6' height='10' fill='#d8433b'/>
+<text x='284.6' y='112.0' font-size='10' fill='#6b6b70'>12.8</text>
+<rect x='170' y='114.0' width='527.1' height='10' fill='#e3893a'/>
+<text x='702.1' y='123.0' font-size='10' fill='#6b6b70'>61.3</text>
+<rect x='170' y='125.0' width='716.0' height='10' fill='#c9a227'/>
+<text x='891.0' y='134.0' font-size='10' fill='#6b6b70'>83.3</text>
+<rect x='170' y='136.0' width='735.6' height='10' fill='#2fa37a'/>
+<text x='910.6' y='145.0' font-size='10' fill='#6b6b70'>85.5</text>
+<rect x='170' y='147.0' width='763.2' height='10' fill='#3a6fd8'/>
+<text x='938.2' y='156.0' font-size='10' fill='#6b6b70'>88.8</text>
+<rect x='170' y='158.0' width='748.6' height='10' fill='#a64fc4'/>
+<text x='923.6' y='167.0' font-size='10' fill='#6b6b70'>87.0</text>
+<text x='158' y='221.0' font-size='14' fill='#1d1d1f' text-anchor='end'>rlsf</text>
+<rect x='170' y='183.0' width='121.1' height='10' fill='#d8433b'/>
+<text x='296.1' y='192.0' font-size='10' fill='#6b6b70'>14.1</text>
+<rect x='170' y='194.0' width='431.1' height='10' fill='#e3893a'/>
+<text x='606.1' y='203.0' font-size='10' fill='#6b6b70'>50.1</text>
+<rect x='170' y='205.0' width='694.4' height='10' fill='#c9a227'/>
+<text x='869.4' y='214.0' font-size='10' fill='#6b6b70'>80.7</text>
+<rect x='170' y='216.0' width='737.4' height='10' fill='#2fa37a'/>
+<text x='912.4' y='225.0' font-size='10' fill='#6b6b70'>85.7</text>
+<rect x='170' y='227.0' width='808.3' height='10' fill='#3a6fd8'/>
+<text x='983.3' y='236.0' font-size='10' fill='#6b6b70'>94.0</text>
+<rect x='170' y='238.0' width='816.1' height='10' fill='#a64fc4'/>
+<text x='991.1' y='247.0' font-size='10' fill='#6b6b70'>94.9</text>
+<text x='158' y='301.0' font-size='14' fill='#1d1d1f' text-anchor='end'>o1heap</text>
+<rect x='170' y='263.0' width='120.1' height='10' fill='#d8433b'/>
+<text x='295.1' y='272.0' font-size='10' fill='#6b6b70'>14.0</text>
+<rect x='170' y='274.0' width='379.9' height='10' fill='#e3893a'/>
+<text x='554.9' y='283.0' font-size='10' fill='#6b6b70'>44.2</text>
+<rect x='170' y='285.0' width='526.5' height='10' fill='#c9a227'/>
+<text x='701.5' y='294.0' font-size='10' fill='#6b6b70'>61.2</text>
+<rect x='170' y='296.0' width='560.5' height='10' fill='#2fa37a'/>
+<text x='735.5' y='305.0' font-size='10' fill='#6b6b70'>65.2</text>
+<rect x='170' y='307.0' width='590.6' height='10' fill='#3a6fd8'/>
+<text x='765.6' y='316.0' font-size='10' fill='#6b6b70'>68.7</text>
+<rect x='170' y='318.0' width='588.9' height='10' fill='#a64fc4'/>
+<text x='763.9' y='327.0' font-size='10' fill='#6b6b70'>68.5</text>
+<text x='158' y='381.0' font-size='14' fill='#1d1d1f' text-anchor='end'>umm_malloc</text>
+<rect x='170' y='343.0' width='321.7' height='10' fill='#d8433b'/>
+<text x='496.7' y='352.0' font-size='10' fill='#6b6b70'>37.4</text>
+<rect x='170' y='354.0' width='694.5' height='10' fill='#e3893a'/>
+<text x='869.5' y='363.0' font-size='10' fill='#6b6b70'>80.8</text>
+<rect x='170' y='365.0' width='812.5' height='10' fill='#c9a227'/>
+<text x='987.5' y='374.0' font-size='10' fill='#6b6b70'>94.5</text>
+<rect x='170' y='376.0' width='826.6' height='10' fill='#2fa37a'/>
+<text x='1001.6' y='385.0' font-size='10' fill='#6b6b70'>96.1</text>
+<rect x='170' y='387.0' width='847.4' height='10' fill='#3a6fd8'/>
+<text x='1022.4' y='396.0' font-size='10' fill='#6b6b70'>98.5</text>
+<rect x='170' y='398.0' width='850.3' height='10' fill='#a64fc4'/>
+<text x='1025.3' y='407.0' font-size='10' fill='#6b6b70'>98.9</text>
+<text x='158' y='461.0' font-size='14' fill='#1d1d1f' text-anchor='end'>dlmalloc</text>
+<rect x='170' y='423.0' width='119.2' height='10' fill='#d8433b'/>
+<text x='294.2' y='432.0' font-size='10' fill='#6b6b70'>13.9</text>
+<rect x='170' y='434.0' width='539.6' height='10' fill='#e3893a'/>
+<text x='714.6' y='443.0' font-size='10' fill='#6b6b70'>62.8</text>
+<rect x='170' y='445.0' width='756.5' height='10' fill='#c9a227'/>
+<text x='931.5' y='454.0' font-size='10' fill='#6b6b70'>88.0</text>
+<rect x='170' y='456.0' width='783.5' height='10' fill='#2fa37a'/>
+<text x='958.5' y='465.0' font-size='10' fill='#6b6b70'>91.1</text>
+<rect x='170' y='467.0' width='820.4' height='10' fill='#3a6fd8'/>
+<text x='995.4' y='476.0' font-size='10' fill='#6b6b70'>95.4</text>
+<rect x='170' y='478.0' width='816.1' height='10' fill='#a64fc4'/>
+<text x='991.1' y='487.0' font-size='10' fill='#6b6b70'>94.9</text>
+<rect x='170' y='551' width='12' height='12' fill='#d8433b'/>
+<text x='187' y='562' font-size='12' fill='#1d1d1f'>1–8 B</text>
+<rect x='251' y='551' width='12' height='12' fill='#e3893a'/>
+<text x='268' y='562' font-size='12' fill='#1d1d1f'>1–64 B</text>
+<rect x='340' y='551' width='12' height='12' fill='#c9a227'/>
+<text x='357' y='562' font-size='12' fill='#1d1d1f'>1–256 B</text>
+<rect x='437' y='551' width='12' height='12' fill='#2fa37a'/>
+<text x='454' y='562' font-size='12' fill='#1d1d1f'>128–255 B</text>
+<rect x='550' y='551' width='12' height='12' fill='#3a6fd8'/>
+<text x='567' y='562' font-size='12' fill='#1d1d1f'>256–1023 B</text>
+<rect x='671' y='551' width='12' height='12' fill='#a64fc4'/>
+<text x='688' y='562' font-size='12' fill='#1d1d1f'>1024–4095 B</text>
+<text x='170' y='584' font-size='12' fill='#6b6b70'>Random sizes from each range allocated into a fresh 70 KiB arena until the first failure; bar = bytes requested / arena bytes</text>
+<text x='170' y='600' font-size='12' fill='#6b6b70'>Control structure inside the arena (bytes): memoman 8072, Conte TLSF 6536, rlsf 1568</text>
+</svg>

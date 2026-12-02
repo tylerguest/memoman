@@ -30,6 +30,47 @@ It targets real-time and embedded workloads where predictability matters more th
   allocator instances, so creating/destroying allocators or adding/removing pools must be serialized by the caller.
 - TLSF pointer contract: non-NULL pointers passed to `mm_free()` and `mm_realloc()` must be live pointers returned by the same allocator. Invalid pointers, interior pointers, stale pointers, and double frees are undefined behavior.
 
+## How It Works
+
+Free blocks sit in segregated lists, one per size class. A request is mapped to its class with two
+bit scans: the first level (FL) is the power of two below the size, the second level (SL) splits each
+power of two into 32 linear steps. Two bitmaps record which classes are non-empty, so finding a free
+block that is big enough takes a fixed number of operations whatever the heap holds.
+
+```text
+ fl_bitmap  1 0 1 1 0 ...          one bit per power of two: "some class in this range is free"
+            | | | |
+            v v v v
+ sl_bitmap[fl]   32 bits each      one bit per class inside the power of two
+            |
+            v
+ blocks[fl][sl] -> [free] <-> [free] <-> ...   doubly linked free list per class
+
+ In the pool, blocks are laid out back to back:
+ | hdr | payload    | hdr | free ... | hdr | payload | 0 |
+   size + 2 flags     prev_phys link    (epilogue, size 0)
+```
+
+`malloc` rounds the request up to the next class boundary ("good fit"), so any block in the class it finds
+fits without searching the list. `free` merges with both physical neighbours at once (immediate
+coalescing) and pushes the result onto its class list.
+
+## Drawbacks
+
+Measured against the alternatives (see below); the review tracks each one with a target
+([REVIEW.md](REVIEW.md), scorecard).
+
+- **No concurrency.** One allocator per thread, or locking by the caller. Pool tracking is still a
+  process-wide registry, so creating allocators and adding pools must be serialized too (REVIEW #3).
+- **Size-class rounding.** Good fit wastes up to 1/32 of a block, and a request can fail although a block of
+  exactly its size is free (REVIEW #6). There is no small-object fast path: on plain malloc/free dlmalloc is
+  about 2x faster and glibc about 4x (glibc uses its own heap and thread cache).
+- **Large control structure.** 8,072 B on 64-bit, sized for 4 GiB blocks and 32 pools. On a 70 KiB arena
+  that is 11.5% of the memory, and usable capacity is ~87% vs ~95% for rlsf and dlmalloc (REVIEW G2).
+- **Aligned allocation is slow.** `mm_malloc` returns 8-byte alignment on 64-bit, and 16/32 B aligned
+  requests cost ~60% more than plain ones because they split off a gap block (REVIEW G1).
+- **Code size** is larger than rlsf, o1heap and umm_malloc (REVIEW G3).
+
 ## Measured Performance
 
 Cost of one free + allocate pair at steady state on a 70 KiB arena (up to 256 live blocks), for ten
@@ -43,6 +84,21 @@ The methodology follows [rlsf](https://github.com/yvt/rlsf)'s benchmark (`bench/
 **Mixed alignment** (random 4/8/16/32 B, as in rlsf's benchmark; 16/32 B requests take the memalign path):
 
 ![Cost per free + allocate pair with mixed alignment](docs/bench/time_mixed.svg)
+
+**Cost by alignment:** the mean of the range medians with every request at 8, 16 or 32 B alignment. memoman's
+16/32 B path splits off a gap block; this is the gap to rlsf that the review is closing:
+
+![Cost per free + allocate pair at 8, 16 and 32 B alignment](docs/bench/align.svg)
+
+**Usable capacity:** random sizes allocated into a fresh 70 KiB arena until the first failure. The control
+structure and per-block overhead count against the allocator:
+
+![Percent of the arena handed out before the first failed allocation, per request-size range](docs/bench/capacity.svg)
+
+**Single-call tails:** percentiles of individual allocate calls during churn. Batches hide the slow calls
+that a real-time system cares about:
+
+![Single allocate call percentiles p50, p99, p99.9 and p99.99 per allocator](docs/bench/tail.svg)
 
 **Code size** linked for init + allocate + free (x86-64, `-O2`, unused code removed):
 

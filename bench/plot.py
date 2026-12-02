@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Draw the comparison charts from bench/run.sh results, in the style of rlsf's
-README: a violin plot of cost per free+allocate pair (one row per allocator,
-one colour per size range) and a code-size bar chart. Plain SVG, no
+README: violin plots of cost per free+allocate pair (one row per allocator,
+one colour per size range), a code-size bar chart, and grouped bar charts for
+cost per alignment, usable capacity and single-call tails. Plain SVG, no
 dependencies.
 
-Usage: plot.py DIR   (reads stress_mixed.json, stress_natural.json and
-                      codesize.json from DIR, writes time_*.svg, size.svg)
+Usage: plot.py DIR   (reads stress_{mixed,natural,align,capacity,tail}.json and
+                      codesize.json from DIR; writes time_mixed.svg,
+                      time_natural.svg, align.svg, capacity.svg, tail.svg,
+                      size.svg)
 """
 import html
 import json
@@ -196,6 +199,111 @@ def size_svg(sizes):
     return "\n".join(out)
 
 
+def grouped_bars_svg(rows, series, colors, xlabel, notes, fmt="{:.0f}", xmax=None):
+    """Horizontal grouped bars: rows = [(name, [value or None per series])]."""
+    n = len(series)
+    bar_h, gap = 11, 14
+    row_h = bar_h * n + gap
+    left, right, top = 170, 70, 16
+    width = 1100
+    plot_w = width - left - right
+    plot_h = row_h * len(rows)
+    if xmax is None:
+        xmax_raw = max(v for _, vals in rows for v in vals if v is not None) * 1.04
+        step = nice_step(xmax_raw)
+        xmax = math.ceil(xmax_raw / step) * step
+    else:
+        step = nice_step(xmax)
+    legend_y = top + plot_h + 64
+    height = legend_y + 24 + 16 * len(notes) + 8
+    sx = lambda v: left + plot_w * max(0.0, min(v, xmax)) / xmax
+    out = [f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {width} {height}' width='{width}' height='{height}' {FONT}>",
+           f"<rect width='{width}' height='{height}' fill='#ffffff'/>"]
+    v = 0.0
+    while v <= xmax + 1e-9:
+        x = sx(v)
+        out.append(f"<line x1='{x:.1f}' y1='{top}' x2='{x:.1f}' y2='{top + plot_h}' stroke='{GRID}' stroke-dasharray='2 4'/>")
+        out.append(f"<text x='{x:.1f}' y='{top + plot_h + 18}' font-size='13' fill='{INK}' text-anchor='middle'>{v:g}</text>")
+        v += step
+    out.append(f"<line x1='{left}' y1='{top}' x2='{left}' y2='{top + plot_h}' stroke='{INK}'/>")
+    out.append(f"<line x1='{left}' y1='{top + plot_h}' x2='{left + plot_w}' y2='{top + plot_h}' stroke='{INK}'/>")
+    out.append(f"<text x='{left + plot_w / 2:.1f}' y='{top + plot_h + 40}' font-size='13' fill='{INK}' text-anchor='middle'>{esc(xlabel)}</text>")
+    for i, (name, vals) in enumerate(rows):
+        y0 = top + row_h * i + gap / 2
+        bold = " font-weight='700'" if name == HIGHLIGHT else ""
+        out.append(f"<text x='{left - 12}' y='{y0 + bar_h * n / 2 + 5:.1f}' font-size='14' fill='{INK}' text-anchor='end'{bold}>{esc(name)}</text>")
+        for j, val in enumerate(vals):
+            if val is None:
+                continue
+            y = y0 + bar_h * j
+            out.append(f"<rect x='{left}' y='{y:.1f}' width='{sx(val) - left:.1f}' height='{bar_h - 1}' fill='{colors[j]}'/>")
+            label = fmt.format(val) + ("+" if val > xmax else "")
+            out.append(f"<text x='{sx(val) + 5:.1f}' y='{y + bar_h - 2:.1f}' font-size='10' fill='{MUTED}'>{label}</text>")
+    lx = left
+    for j, name in enumerate(series):
+        out.append(f"<rect x='{lx}' y='{legend_y - 9}' width='12' height='12' fill='{colors[j]}'/>")
+        out.append(f"<text x='{lx + 17}' y='{legend_y + 2}' font-size='12' fill='{INK}'>{esc(name)}</text>")
+        lx += 17 + 8 * len(name) + 24
+    for k, note in enumerate(notes):
+        out.append(f"<text x='{left}' y='{legend_y + 24 + 16 * k}' font-size='12' fill='{MUTED}'>{esc(note)}</text>")
+    out.append("</svg>")
+    return "\n".join(out)
+
+
+def align_svg(data):
+    aligns = data["aligns"]
+    rows = []
+    for a in data["allocators"]:
+        mark = "" if a["honors_align"] else " *"
+        rows.append((a["name"] + mark, [b["mean_median"] for b in a["by_align"]]))
+    notes = [f"{data['cpu']} · mean over the 10 size ranges (1–255 B) of the median TSC ticks per free + allocate pair",
+             "* ignores the requested alignment (no aligned-allocation API), so it does less work"]
+    return grouped_bars_svg(rows, [f"{x} B aligned" for x in aligns], ["#7fb03b", "#2a9fbf", "#6c55d1"],
+                            "TSC ticks per free + allocate pair (lower is better)", notes)
+
+
+def capacity_svg(data):
+    first = data["allocators"][0]["capacity"]
+    series = [f"{c['min']}–{c['max']} B" for c in first]
+    rows = [(a["name"], [None if c["init_failed"] else c["fill_pct"] for c in a["capacity"]]) for a in data["allocators"]]
+    ctl = ", ".join(f"{a['name']} {a['control_bytes']}" for a in data["allocators"] if a["control_bytes"])
+    notes = [f"Random sizes from each range allocated into a fresh {data['arena_bytes'] // 1024} KiB arena until the first "
+             "failure; bar = bytes requested / arena bytes",
+             f"Control structure inside the arena (bytes): {ctl}"]
+    colors = ["#d8433b", "#e3893a", "#c9a227", "#2fa37a", "#3a6fd8", "#a64fc4"]
+    return grouped_bars_svg(rows, series, colors, "% of the arena handed out before the first failure (higher is better)",
+                            notes, fmt="{:.1f}", xmax=100)
+
+
+def tail_svg(data):
+    qs = [("p50", "p50"), ("p99", "p99"), ("p999", "p99.9"), ("p9999", "p99.99")]
+    rows = [(a["name"], [a["tail"]["alloc"][k] for k, _ in qs]) for a in data["allocators"] if a.get("tail")]
+    t = next(a["tail"] for a in data["allocators"] if a.get("tail"))
+    notes = [f"{data['cpu']} · single allocate calls, 16–1023 B, random alignment 4–32 B, arena ~50% full; "
+             f"{t['ops']:,} calls per allocator",
+             f"Timer overhead ({data['timer_overhead']} ticks) subtracted; the TSC advances in steps of "
+             f"{data['tsc_step']} ticks, so values are quantized. p99.99 is the slowest 200 calls: indicative only"]
+    colors = ["#c7d7e8", "#7fa6cc", "#3a6fd8", "#1d3f8a"]
+    return grouped_bars_svg(rows, [n for _, n in qs], colors, "TSC ticks per allocate call (lower is better)", notes)
+
+
+def bench_metrics(d):
+    """Deterministic comparison metrics as one example-style JSON line for the dashboard."""
+    out = {"example": "bench"}
+    path = os.path.join(d, "codesize.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            out["code_bytes"] = {DISPLAY.get(a["key"], a["key"]): a["code_bytes"] for a in json.load(f)["allocators"]}
+    path = os.path.join(d, "stress_capacity.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            cap = json.load(f)
+        out["control_bytes"] = {a["name"]: a["control_bytes"] for a in cap["allocators"]}
+        out["fill_pct"] = {a["name"]: {f"{c['min']}-{c['max']}": c["fill_pct"] for c in a["capacity"]}
+                           for a in cap["allocators"]}
+    return out
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -212,6 +320,15 @@ def main(argv):
         svg, _ = violin_svg(data, notes[mode])
         with open(os.path.join(d, f"time_{mode}.svg"), "w") as f:
             f.write(svg + "\n")
+    for mode, draw in (("align", align_svg), ("capacity", capacity_svg), ("tail", tail_svg)):
+        path = os.path.join(d, f"stress_{mode}.json")
+        if os.path.exists(path):
+            with open(path) as f:
+                svg = draw(json.load(f))
+            with open(os.path.join(d, f"{mode}.svg"), "w") as f:
+                f.write(svg + "\n")
+    with open(os.path.join(d, "bench_metrics.json"), "w") as f:
+        f.write(json.dumps(bench_metrics(d), separators=(",", ":")) + "\n")
     path = os.path.join(d, "codesize.json")
     if os.path.exists(path):
         with open(path) as f:

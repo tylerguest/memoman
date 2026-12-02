@@ -1,25 +1,30 @@
 /* SPDX-License-Identifier: MIT */
 /*
-** Allocator comparison: rlsf's "stress" benchmark, ported to C.
+** Allocator comparison. Every mode uses a fresh 70 KiB arena per run and
+** prints one JSON document to stdout; bench/plot.py draws the charts.
 **
-** For each allocator and each of 10 size ranges (1-8 B ... 128-256 B):
-**   1. initialise the allocator on a fresh 70 KiB arena;
-**   2. fill it with up to 256 live blocks (random size in the range, random
-**      alignment 4/8/16/32);
-**   3. time BATCHES batches of BATCH steady-state steps, where each step frees
-**      one block (round robin) and allocates a replacement.
-** A sample is the mean cost of one free+allocate pair within a batch, in TSC
-** ticks, minus the median cost of the same loop driving a null allocator (the
-** harness's own random numbers, indirect calls and bookkeeping).
+** Usage: stress <mode> [batches=2000] [batch=64]
 **
-** Alignment modes:
-**   mixed    random alignment 4/8/16/32, as in rlsf's benchmark; allocators
-**            with aligned allocation take their memalign path for 16/32
-**   natural  every request uses the allocator's natural alignment (plain
-**            malloc/free), isolating the core paths
-**
-** Prints one JSON document to stdout. bench/plot.py turns it into the charts.
-** Usage: stress [mixed|natural] [batches=2000] [batch=64]
+** Modes:
+**   mixed     rlsf's "stress" benchmark ported to C. For each of 10 size ranges
+**             (1-8 B ... 128-255 B): fill the arena with up to 256 live blocks,
+**             then time batches of steady-state steps, each freeing one block
+**             (round robin) and allocating a replacement with a random size and
+**             random alignment 4/8/16/32. A sample is the mean cost of one
+**             free+allocate pair within a batch, in TSC ticks, minus the median
+**             cost of the same loop driving a null allocator.
+**   natural   as mixed, but every request uses natural alignment (plain
+**             malloc/free).
+**   align     as mixed, but with one fixed alignment per run (8, 16, 32 B):
+**             what each alignment costs (scorecard G1).
+**   capacity  fill the arena with random sizes from a range until the first
+**             failed allocation; report the requested bytes as a share of the
+**             arena (G2). Deterministic: no timing involved.
+**   tail      time 2M single calls (not batches) during steady-state churn
+**             at ~50% occupancy, 16-1023 B, mixed alignment; report
+**             percentiles of allocate and free separately (G4). Single calls
+**             are limited by the TSC's step (39 ticks on Zen 2), reported as
+**             tsc_step.
 */
 #define _POSIX_C_SOURCE 200112L
 #include "alloc_api.h"
@@ -34,6 +39,11 @@
 #define ARENA_BYTES (70u * 1024u)
 #define MAX_LIVE 256u
 #define WARMUP_STEPS 4096u
+#define CAP_SLOTS 16384u
+/* Enough slots to fill the arena with 8-byte blocks (the smallest any allocator here uses), so the capacity
+** mode always stops at the allocator's first failure, never at the slot table. */
+_Static_assert(CAP_SLOTS >= ARENA_BYTES / 8, "capacity slots");
+#define TAIL_OPS 2000000u /* p99.99 = the 200 slowest calls */
 
 /* Each adapter is optional: run.sh links only those it could build. */
 extern const bench_alloc_t bench_memoman __attribute__((weak));
@@ -44,12 +54,23 @@ extern const bench_alloc_t bench_umm __attribute__((weak));
 extern const bench_alloc_t bench_dlmalloc __attribute__((weak));
 extern const bench_alloc_t bench_glibc __attribute__((weak));
 
-static const struct {
+typedef struct {
   size_t min, mask;
-} RANGES[] = {
+} range_t;
+
+static const range_t RANGES[] = {
   {1, 7}, {1, 15}, {1, 63}, {1, 255}, {16, 15}, {16, 63}, {16, 127}, {64, 63}, {64, 127}, {128, 127},
 };
 #define NRANGES (sizeof(RANGES) / sizeof(RANGES[0]))
+
+/* Capacity ranges reach larger sizes, where per-block overhead stops dominating. */
+static const range_t CAP_RANGES[] = {
+  {1, 7}, {1, 63}, {1, 255}, {128, 127}, {256, 767}, {1024, 3071},
+};
+#define NCAP (sizeof(CAP_RANGES) / sizeof(CAP_RANGES[0]))
+
+static const size_t ALIGNS[] = {8, 16, 32};
+#define NALIGNS (sizeof(ALIGNS) / sizeof(ALIGNS[0]))
 
 typedef struct {
   void* p;
@@ -58,11 +79,10 @@ typedef struct {
 } slot_t;
 
 static uint8_t arena[ARENA_BYTES] __attribute__((aligned(64)));
-static slot_t slots[MAX_LIVE];
+static slot_t slots[CAP_SLOTS];
 
 /* rlsf's Xorshift32, same seed, so the request stream matches its benchmark. */
 static uint32_t rng;
-static int natural_align;
 static inline uint32_t xorshift32(void) {
   rng ^= rng << 13;
   rng ^= rng >> 17;
@@ -70,10 +90,15 @@ static inline uint32_t xorshift32(void) {
   return rng;
 }
 
+/* 0 = random 4/8/16/32 (rlsf), 1 = natural, otherwise a fixed alignment. */
+static size_t align_mode;
+#define ALIGN_RANDOM 0
+#define ALIGN_NATURAL 1
+
 static inline void next_layout(size_t min, size_t mask, size_t* size, size_t* align) {
   *size = (xorshift32() & mask) + min;
-  uint32_t a = xorshift32() & 3; /* drawn in both modes so sizes match */
-  *align = natural_align ? 1 : (size_t)4 << a;
+  uint32_t a = xorshift32() & 3; /* always drawn, so sizes match across modes */
+  *align = align_mode == ALIGN_RANDOM ? (size_t)4 << a : align_mode;
 }
 
 static inline uint64_t ticks(void) {
@@ -102,15 +127,13 @@ static void null_free(void* st, void* p, size_t size, size_t align) {
 static size_t null_overhead(void) { return 0; }
 static const bench_alloc_t bench_null = {"null", "-", 1, null_overhead, null_init, null_alloc, null_free};
 
-typedef struct {
-  double* samples; /* per-pair cost of each batch, harness overhead included */
-  unsigned live;
-  unsigned long long failures;
-  int init_failed;
-} range_result_t;
-
 static int cmp_double(const void* a, const void* b) {
   double x = *(const double*)a, y = *(const double*)b;
+  return (x > y) - (x < y);
+}
+
+static int cmp_u64(const void* a, const void* b) {
+  uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
   return (x > y) - (x < y);
 }
 
@@ -121,6 +144,15 @@ static double quantile(const double* sorted, unsigned n, double q) {
   double frac = pos - (double)i;
   return i + 1 < n ? sorted[i] * (1.0 - frac) + sorted[i + 1] * frac : sorted[i];
 }
+
+/* ---- Batched steady state (mixed, natural, align) ---- */
+
+typedef struct {
+  double* samples; /* per-pair cost of each batch, harness overhead included */
+  unsigned live;
+  unsigned long long failures;
+  int init_failed;
+} range_result_t;
 
 static void run_range(const bench_alloc_t* a, unsigned r, unsigned batches, unsigned batch, range_result_t* out) {
   size_t min = RANGES[r].min, mask = RANGES[r].mask;
@@ -165,6 +197,151 @@ static void run_range(const bench_alloc_t* a, unsigned r, unsigned batches, unsi
     if (slots[i].p) a->free(st, slots[i].p, slots[i].size, slots[i].align);
 }
 
+/* Median per-pair harness overhead for each range, from the null allocator. */
+static void harness_overhead(unsigned batches, unsigned batch, double* null_median, range_result_t* res, double* sorted) {
+  for (unsigned r = 0; r < NRANGES; r++) {
+    run_range(&bench_null, r, batches, batch, res);
+    memcpy(sorted, res->samples, sizeof(double) * batches);
+    qsort(sorted, batches, sizeof(double), cmp_double);
+    null_median[r] = quantile(sorted, batches, 0.5);
+  }
+}
+
+/* Runs all ranges for one allocator; prints `"ranges":[...]`. Returns the mean of the range medians. */
+static double print_ranges(const bench_alloc_t* a, unsigned batches, unsigned batch, const double* null_median,
+                           range_result_t* res, double* sorted, int with_samples) {
+  double sum = 0;
+  unsigned n = 0;
+  printf("\"ranges\":[");
+  for (unsigned r = 0; r < NRANGES; r++) {
+    run_range(a, r, batches, batch, res);
+    printf("%s{\"live\":%u,\"failures\":%llu,\"init_failed\":%d", r ? "," : "", res->live, res->failures,
+           res->init_failed);
+    if (!res->init_failed) {
+      for (unsigned k = 0; k < batches; k++) res->samples[k] -= null_median[r];
+      memcpy(sorted, res->samples, sizeof(double) * batches);
+      qsort(sorted, batches, sizeof(double), cmp_double);
+      double med = quantile(sorted, batches, 0.5);
+      sum += med;
+      n++;
+      printf(",\"p10\":%.1f,\"median\":%.1f,\"p90\":%.1f,\"max\":%.1f", quantile(sorted, batches, 0.1), med,
+             quantile(sorted, batches, 0.9), sorted[batches - 1]);
+      if (with_samples) {
+        printf(",\"samples\":[");
+        for (unsigned k = 0; k < batches; k++) printf("%s%.1f", k ? "," : "", res->samples[k]);
+        printf("]");
+      }
+    }
+    printf("}");
+  }
+  printf("]");
+  return n ? sum / n : 0.0;
+}
+
+/* ---- Capacity ---- */
+
+static void print_capacity(const bench_alloc_t* a) {
+  printf("\"capacity\":[");
+  for (unsigned r = 0; r < NCAP; r++) {
+    size_t min = CAP_RANGES[r].min, span = CAP_RANGES[r].mask + 1;
+    void* st = a->init(arena, ARENA_BYTES);
+    size_t requested = 0;
+    unsigned n = 0;
+    if (st) {
+      rng = 0x12345689u;
+      for (; n < CAP_SLOTS; n++) {
+        size_t size = min + xorshift32() % span;
+        void* p = a->alloc(st, size, 1);
+        if (!p) break;
+        slots[n].p = p;
+        slots[n].size = size;
+        requested += size;
+      }
+      for (unsigned k = 0; k < n; k++) a->free(st, slots[k].p, slots[k].size, 1);
+    }
+    printf("%s{\"min\":%zu,\"max\":%zu,\"init_failed\":%d,\"blocks\":%u,\"requested\":%zu,\"fill_pct\":%.2f}",
+           r ? "," : "", min, min + span - 1, st == NULL, n, requested, 100.0 * (double)requested / ARENA_BYTES);
+  }
+  printf("]");
+}
+
+/* ---- Tail: single calls ---- */
+
+static uint64_t ta[TAIL_OPS], tf[TAIL_OPS];
+
+/* 16-1023 B, random alignment 4/8/16/32. */
+static inline void tail_layout(size_t* size, size_t* align) {
+  *size = 16 + xorshift32() % 1008;
+  *align = (size_t)4 << (xorshift32() & 3);
+}
+
+static void print_quantiles(const char* name, uint64_t* v, uint64_t overhead) {
+  static const double q[] = {0.5, 0.99, 0.999, 0.9999};
+  static const char* const names[] = {"p50", "p99", "p999", "p9999"};
+  qsort(v, TAIL_OPS, sizeof(uint64_t), cmp_u64);
+  printf("\"%s\":{", name);
+  for (unsigned i = 0; i < 4; i++) {
+    uint64_t x = v[(size_t)(q[i] * (TAIL_OPS - 1))];
+    printf("%s\"%s\":%llu", i ? "," : "", names[i], (unsigned long long)(x > overhead ? x - overhead : 0));
+  }
+  printf("}");
+}
+
+/* Steady-state churn at ~50% occupancy (~66 blocks of ~520 B), each call timed on its own. */
+static void print_tail(const bench_alloc_t* a, uint64_t overhead) {
+  void* st = a->init(arena, ARENA_BYTES);
+  if (!st) {
+    printf("\"tail\":null");
+    return;
+  }
+  rng = 0x12345689u;
+  const unsigned live = ARENA_BYTES / (1024 + 8) / 2 * 2;
+  for (unsigned j = 0; j < live; j++) {
+    tail_layout(&slots[j].size, &slots[j].align);
+    slots[j].p = a->alloc(st, slots[j].size, slots[j].align);
+  }
+  unsigned long long failures = 0;
+  for (unsigned k = 0; k < TAIL_OPS; k++) {
+    slot_t* s = &slots[k % live];
+    uint64_t f0 = ticks();
+    if (s->p) a->free(st, s->p, s->size, s->align);
+    uint64_t f1 = ticks();
+    tail_layout(&s->size, &s->align);
+    uint64_t a0 = ticks();
+    s->p = a->alloc(st, s->size, s->align);
+    uint64_t a1 = ticks();
+    tf[k] = f1 - f0;
+    ta[k] = a1 - a0;
+    failures += s->p == NULL;
+  }
+  for (unsigned j = 0; j < live; j++)
+    if (slots[j].p) a->free(st, slots[j].p, slots[j].size, slots[j].align);
+  printf("\"tail\":{\"ops\":%u,\"failures\":%llu,", TAIL_OPS, failures);
+  print_quantiles("alloc", ta, overhead);
+  printf(",");
+  print_quantiles("free", tf, overhead);
+  printf("}");
+}
+
+/* Median cost of an empty timed region, and the TSC's step: the smallest nonzero difference
+** between two reads (39 ticks on Zen 2, 1 on most Intel parts). */
+static void timer_floor(uint64_t* overhead, uint64_t* step) {
+  enum { N = 20000 };
+  static uint64_t v[N];
+  uint64_t min_step = UINT64_MAX;
+  for (int i = 0; i < N; i++) {
+    uint64_t a = ticks();
+    uint64_t b = ticks();
+    v[i] = b - a;
+    if (v[i] && v[i] < min_step) min_step = v[i];
+  }
+  qsort(v, N, sizeof(uint64_t), cmp_u64);
+  *overhead = v[N / 2];
+  *step = min_step == UINT64_MAX ? 0 : min_step;
+}
+
+/* ---- Driver ---- */
+
 static double tsc_hz(void) {
   struct timespec a, b;
   clock_gettime(CLOCK_MONOTONIC, &a);
@@ -194,13 +371,21 @@ static void cpu_model(char* buf, size_t n) {
   fclose(f);
 }
 
+static void print_ranges_header(void) {
+  printf("\"ranges\":[");
+  for (unsigned r = 0; r < NRANGES; r++)
+    printf("%s[%zu,%zu]", r ? "," : "", RANGES[r].min, RANGES[r].min + RANGES[r].mask);
+  printf("],");
+}
+
 int main(int argc, char** argv) {
   const char* mode = argc > 1 ? argv[1] : "mixed";
   unsigned batches = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 2000;
   unsigned batch = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 64;
-  natural_align = strcmp(mode, "natural") == 0;
-  if ((!natural_align && strcmp(mode, "mixed") != 0) || batches == 0 || batch == 0) {
-    fprintf(stderr, "usage: stress [mixed|natural] [batches] [batch]\n");
+  int m_mixed = !strcmp(mode, "mixed"), m_natural = !strcmp(mode, "natural"), m_align = !strcmp(mode, "align");
+  int m_capacity = !strcmp(mode, "capacity"), m_tail = !strcmp(mode, "tail");
+  if (!(m_mixed || m_natural || m_align || m_capacity || m_tail) || batches == 0 || batch == 0) {
+    fprintf(stderr, "usage: stress mixed|natural|align|capacity|tail [batches] [batch]\n");
     return 2;
   }
 
@@ -213,50 +398,57 @@ int main(int argc, char** argv) {
   double* sorted = malloc(sizeof(double) * batches);
   if (!res.samples || !sorted) return 1;
 
-  /* Harness overhead per range: median of the null allocator. */
-  double null_median[NRANGES];
-  for (unsigned r = 0; r < NRANGES; r++) {
-    run_range(&bench_null, r, batches, batch, &res);
-    memcpy(sorted, res.samples, sizeof(double) * batches);
-    qsort(sorted, batches, sizeof(double), cmp_double);
-    null_median[r] = quantile(sorted, batches, 0.5);
-  }
-
   char cpu[160];
   cpu_model(cpu, sizeof(cpu));
-  printf("{\"bench\":\"stress\",\"align\":\"%s\",\"arena_bytes\":%u,\"batches\":%u,\"batch\":%u,\"tsc_hz\":%.0f,\"cpu\":\"%s\",",
-         mode, ARENA_BYTES, batches, batch, tsc_hz(), cpu);
-  printf("\"ranges\":[");
-  for (unsigned r = 0; r < NRANGES; r++)
-    printf("%s[%zu,%zu]", r ? "," : "", RANGES[r].min, RANGES[r].min + RANGES[r].mask);
-  printf("],\"harness_ticks\":[");
-  for (unsigned r = 0; r < NRANGES; r++) printf("%s%.1f", r ? "," : "", null_median[r]);
-  printf("],\"allocators\":[");
+  printf("{\"bench\":\"stress\",\"mode\":\"%s\",\"align\":\"%s\",\"arena_bytes\":%u,\"batches\":%u,\"batch\":%u,"
+         "\"tsc_hz\":%.0f,\"cpu\":\"%s\",",
+         mode, m_natural ? "natural" : "mixed", ARENA_BYTES, batches, batch, tsc_hz(), cpu);
+
+  /* Harness cost per range, from the null allocator. It ignores alignment, so one baseline serves every
+  ** alignment mode. */
+  double null_median[NRANGES];
+  uint64_t overhead = 0, step = 0;
+  if (m_mixed || m_natural || m_align) {
+    align_mode = m_natural ? ALIGN_NATURAL : ALIGN_RANDOM;
+    harness_overhead(batches, batch, null_median, &res, sorted);
+    print_ranges_header();
+    printf("\"harness_ticks\":[");
+    for (unsigned r = 0; r < NRANGES; r++) printf("%s%.1f", r ? "," : "", null_median[r]);
+    printf("],");
+    if (m_align) printf("\"aligns\":[8,16,32],");
+  } else if (m_tail) {
+    timer_floor(&overhead, &step);
+    printf("\"timer_overhead\":%llu,\"tsc_step\":%llu,", (unsigned long long)overhead, (unsigned long long)step);
+  }
+  printf("\"allocators\":[");
 
   int first = 1;
   for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
     const bench_alloc_t* a = all[i];
     if (!a) continue;
+    /* glibc ignores the arena, so capacity means nothing for it. */
+    if (m_capacity && a == &bench_glibc) continue;
     fprintf(stderr, "%s...\n", a->name);
-    printf("%s{\"name\":\"%s\",\"version\":\"%s\",\"honors_align\":%d,\"control_bytes\":%zu,\"ranges\":[",
-           first ? "" : ",", a->name, a->version, a->honors_align, a->overhead());
+    printf("%s{\"name\":\"%s\",\"version\":\"%s\",\"honors_align\":%d,\"control_bytes\":%zu,", first ? "" : ",",
+           a->name, a->version, a->honors_align, a->overhead());
     first = 0;
-    for (unsigned r = 0; r < NRANGES; r++) {
-      run_range(a, r, batches, batch, &res);
-      printf("%s{\"live\":%u,\"failures\":%llu,\"init_failed\":%d", r ? "," : "", res.live, res.failures,
-             res.init_failed);
-      if (!res.init_failed) {
-        for (unsigned k = 0; k < batches; k++) res.samples[k] -= null_median[r];
-        memcpy(sorted, res.samples, sizeof(double) * batches);
-        qsort(sorted, batches, sizeof(double), cmp_double);
-        printf(",\"p10\":%.1f,\"median\":%.1f,\"p90\":%.1f,\"max\":%.1f,\"samples\":[", quantile(sorted, batches, 0.1),
-               quantile(sorted, batches, 0.5), quantile(sorted, batches, 0.9), sorted[batches - 1]);
-        for (unsigned k = 0; k < batches; k++) printf("%s%.1f", k ? "," : "", res.samples[k]);
-        printf("]");
+    if (m_mixed || m_natural) {
+      print_ranges(a, batches, batch, null_median, &res, sorted, 1);
+    } else if (m_align) {
+      printf("\"by_align\":[");
+      for (unsigned k = 0; k < NALIGNS; k++) {
+        align_mode = ALIGNS[k];
+        printf("%s{\"align\":%zu,", k ? "," : "", ALIGNS[k]);
+        double mean = print_ranges(a, batches, batch, null_median, &res, sorted, 0);
+        printf(",\"mean_median\":%.1f}", mean);
       }
-      printf("}");
+      printf("]");
+    } else if (m_capacity) {
+      print_capacity(a);
+    } else {
+      print_tail(a, overhead);
     }
-    printf("]}");
+    printf("}");
   }
   printf("]}\n");
   free(res.samples);

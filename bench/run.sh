@@ -4,10 +4,15 @@
 # Comparison benchmark (`make bench-compare`):
 #   1. fetch the pinned third-party allocators (bench/fetch.sh)
 #   2. build each allocator with its adapter; rlsf only if cargo is available
-#   3. run bench/stress pinned to one CPU, mixed and natural alignment
-#                                                  -> docs/bench/stress_{mixed,natural}.json
+#   3. run bench/stress pinned to one CPU in every mode
+#        mixed, natural  cost per free+allocate pair, rlsf's methodology
+#        align           cost per fixed alignment (8/16/32 B)
+#        capacity        arena filled before the first failure (deterministic)
+#        tail            single-call percentiles
+#                                                  -> docs/bench/stress_<mode>.json
 #   4. measure linked code size of init/alloc/free -> docs/bench/codesize.json
 #   5. draw the charts (bench/plot.py)             -> docs/bench/*.svg
+#      and collect the deterministic metrics       -> docs/bench/bench_metrics.json
 #
 # Env:
 #   CPU=N        CPU to pin the timing run to (default 2; empty = no pinning)
@@ -88,8 +93,8 @@ $CC $CFLAGS -std=c11 -I. -c stress.c -o "$B/stress.o"
 $CC -o "$B/stress" "$B/stress.o" "${all_objs[@]}" -lpthread -ldl
 runner=()
 if [ -n "$CPU" ] && command -v taskset >/dev/null; then runner=(taskset -c "$CPU"); fi
-for mode in mixed natural; do
-  echo "running stress benchmark, $mode alignment (${BATCHES} batches per size range)"
+for mode in mixed natural align capacity tail; do
+  echo "running stress benchmark: $mode"
   "${runner[@]}" "$B/stress" "$mode" "$BATCHES" >"$OUT/stress_$mode.json"
 done
 
@@ -117,4 +122,4 @@ null_text=$(size -A "$B/probe_null" | awk '$1==".text"{print $2}')
 } >"$OUT/codesize.json"
 
 python3 plot.py "$OUT"
-echo "results in $OUT: stress_mixed.json stress_natural.json codesize.json time_mixed.svg time_natural.svg size.svg"
+echo "results in $OUT"

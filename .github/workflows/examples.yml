@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 #
-# On every push: run `make check` (unit tests at every optimization level and
-# under sanitizers, fuzzing, the example workloads), then append the example
-# results to data/runs.jsonl on the gh-pages branch and refresh the dashboard
-# (dashboard/index.html), served by GitHub Pages.
+# On every push: run the allocator comparison (bench-compare) and `make check`
+# (unit tests at every optimization level and under sanitizers, fuzzing, the
+# example workloads), then append the example results and the comparison's
+# deterministic metrics to data/runs.jsonl on the gh-pages branch and refresh
+# the dashboard (dashboard/index.html), served by GitHub Pages.
 name: examples
 
 on:
@@ -21,6 +22,9 @@ concurrency:
 
 jobs:
   examples:
+    # Waits for the comparison so its metrics are published with this run; runs even if it failed.
+    needs: bench-compare
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -43,6 +47,14 @@ jobs:
           path: build/check/
           if-no-files-found: warn
 
+      - name: Fetch comparison metrics
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: bench-compare-${{ github.sha }}
+          path: build/bench-compare
+
       - name: Publish to gh-pages
         if: always()
         env:
@@ -51,6 +63,9 @@ jobs:
           set -euo pipefail
           results=build/check/examples.jsonl
           test -s "$results" || { echo "no results to publish"; exit 0; }
+          # The comparison's deterministic metrics ride along as one more example line.
+          cat build/bench-compare/bench_metrics.json >> "$results" 2>/dev/null ||
+            echo "::warning title=No comparison metrics::bench-compare produced no bench_metrics.json"
           run_line=$(jq -s -c \
             --arg branch "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
@@ -135,11 +150,16 @@ jobs:
       - name: Comparison benchmark
         run: CPU= BATCHES=300 OUT=build/bench-compare bench/run.sh
 
-      - name: Require every allocator
+      - name: Require every allocator in every mode
         run: |
-          jq -r '.allocators[].name' build/bench-compare/stress_mixed.json | sort > got.txt
-          printf '%s\n' "Conte TLSF" dlmalloc "glibc malloc" memoman o1heap rlsf umm_malloc | sort > want.txt
-          diff want.txt got.txt
+          set -euo pipefail
+          # 7 allocators; capacity leaves out glibc, which ignores the arena.
+          for mode in mixed natural align capacity tail; do
+            want=7; [ "$mode" = capacity ] && want=6
+            got=$(jq '.allocators | length' "build/bench-compare/stress_$mode.json")
+            [ "$got" = "$want" ] || { echo "stress $mode: $got allocators, want $want"; exit 1; }
+          done
+          test -s build/bench-compare/bench_metrics.json
 
       - name: Keep charts
         if: always()

@@ -85,6 +85,14 @@
       <div class="card"><h3>Bytes consumed per byte requested</h3><p>doc_store: free bytes lost per byte requested (sampled; headers, rounding, whole-block fits)</p><div class="chart"><canvas id="consumed"></canvas></div></div>
     </div>
 
+    <h2>Against the competition (stable)</h2>
+    <p class="sub">From <code>make bench-compare</code> (REVIEW.md scorecard). Deterministic per compiler; memoman solid, rlsf dashed.</p>
+    <div class="grid">
+      <div class="card"><h3>Code size (bytes)</h3><p>linked for init + allocate + free, -O2 (G3 target ≤ 1,600)</p><div class="chart"><canvas id="cmp_code"></canvas></div></div>
+      <div class="card"><h3>Control structure (bytes)</h3><p>64-bit, inside the arena (G2 target ≤ 2 KiB in a small-pool config)</p><div class="chart"><canvas id="cmp_ctl"></canvas></div></div>
+      <div class="card"><h3>Usable capacity (%)</h3><p>70 KiB arena filled before the first failure, per request size (G2 target ≥ 94)</p><div class="chart"><canvas id="cmp_fill"></canvas></div></div>
+    </div>
+
     <h2>Latency (noisy on shared runners)</h2>
     <p class="sub">p99 per operation in nanoseconds, converted from TSC ticks with each run's calibration.</p>
     <div class="grid">
@@ -115,8 +123,9 @@ function lineChart(id, series, opts = {}) {
     datasets: series.map((s, i) => ({
       label: s.label,
       data: runs.map(s.value),
-      borderColor: COLORS[i % COLORS.length],
-      backgroundColor: COLORS[i % COLORS.length],
+      borderColor: COLORS[(s.color ?? i) % COLORS.length],
+      backgroundColor: COLORS[(s.color ?? i) % COLORS.length],
+      borderDash: s.dash ? [5, 4] : [],
       borderWidth: 2, pointRadius: 2.5, pointHoverRadius: 5, tension: 0, spanGaps: true,
     })),
   };
@@ -250,6 +259,18 @@ function render(branch) {
     { label: "doc_store", value: (r) => get(ex(r, "doc_store"), "shape_end.largest_over_free") },
     { label: "mcu_queue", value: (r) => get(ex(r, "mcu_queue"), "shape_end.largest_over_free") },
   ], { max: 1 });
+
+  const bench = (path) => (r) => get(ex(r, "bench"), path);
+  const vs = (key) => [
+    { label: "memoman", value: bench(`${key}.memoman`), color: 0 },
+    { label: "rlsf", value: bench(`${key}.rlsf`), color: 1, dash: true },
+  ];
+  lineChart("cmp_code", vs("code_bytes"));
+  lineChart("cmp_ctl", vs("control_bytes"));
+  lineChart("cmp_fill", ["128-255", "256-1023", "1024-4095"].flatMap((range, i) => [
+    { label: `memoman ${range} B`, value: bench(`fill_pct.memoman.${range}`), color: i },
+    { label: `rlsf ${range} B`, value: bench(`fill_pct.rlsf.${range}`), color: i, dash: true },
+  ]), { max: 100, zero: false });
 
   const p99 = (name, op) => (r) => { const e = ex(r, name); return toNs(e, get(e, `${op}.p99`)); };
   lineChart("fl_lat", ["malloc", "free", "realloc", "memalign64"].map((op) => ({ label: op, value: p99("frame_loop", op) })));
