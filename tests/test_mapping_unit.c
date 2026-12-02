@@ -75,11 +75,40 @@ static int test_automated_coverage(void) {
   return 1;
 }
 
+/* The bit scans of whichever branch is compiled (the portable one under MEMOMAN_NO_BUILTINS, #10) against
+** the reference: zero, every single bit, every low and high mask, and pseudo-random words. */
+static int check_bit_scans(size_t word) {
+  const unsigned int w32 = (unsigned int)word;
+  const int ref_ffs = w32 ? ref_fls_u32(w32 & (0u - w32)) : -1;
+  if (ffs_u32(w32) != ref_ffs || fls_sizet(word) != ref_fls_sizet(word)) {
+    printf("    [FAIL] bit scans of %zx: ffs %d/%d fls_sizet %d/%d\n", word, ffs_u32(w32), ref_ffs, fls_sizet(word),
+           ref_fls_sizet(word));
+    return 0;
+  }
+  return 1;
+}
+
+static int test_bit_scans(void) {
+  ASSERT(check_bit_scans(0));
+  for (unsigned i = 0; i < sizeof(size_t) * 8; i++) {
+    ASSERT(check_bit_scans((size_t)1 << i));
+    ASSERT(check_bit_scans(((size_t)1 << i) - 1));
+    ASSERT(check_bit_scans(~(size_t)0 << i));
+  }
+  uint64_t x = 0x9E3779B97F4A7C15ull;
+  for (int i = 0; i < 100000; i++) {
+    x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+    ASSERT(check_bit_scans((size_t)(x >> (x & 31))));
+  }
+  return 1;
+}
+
 int main(void) {
   TEST_SUITE_BEGIN("TLSF Mapping Parity");
   RUN_TEST(test_small_blocks);
   RUN_TEST(test_large_blocks);
   RUN_TEST(test_automated_coverage);
+  RUN_TEST(test_bit_scans);
   TEST_SUITE_END();
   TEST_MAIN_END();
 }

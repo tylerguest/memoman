@@ -27,7 +27,7 @@ FLAGS_STAMP = $(BIN_DIR)/.cflags
 # -MMD covers each test's own headers (test_framework.h).
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
-.PHONY: all clean debug benchmark run check check-wasm
+.PHONY: all clean debug benchmark run check check-wasm lib install
 .PHONY: extras bench bench-compare
 .PHONY: wcet
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
@@ -55,6 +55,28 @@ $(SOAK_BIN): $(TEST_DIR)/test_soak.c $(SRC) $(LIB_HEADERS) $(FLAGS_STAMP)
 
 clean:
 	rm -rf $(BIN_DIR) $(EXTRAS_BIN_DIR) $(EXAMPLES_BIN_DIR) build
+
+# Static library and install (#10); layout options go in LIB_CFLAGS, e.g.
+#   make install PREFIX=$$HOME/.local LIB_CFLAGS="-O2 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=16"
+# memoman is one file, so adding src/memoman.c to your own build works too.
+PREFIX ?= /usr/local
+LIB_CFLAGS ?= -O2 -DNDEBUG
+LIB = build/lib/libmemoman.a
+VERSION = $(shell sed -n 's/^\#define MEMOMAN_VERSION "\(.*\)"/\1/p' src/memoman.h)
+
+lib: $(LIB)
+
+$(LIB): $(SRC) $(LIB_HEADERS) FORCE
+	@mkdir -p build/lib
+	$(CC) $(BASE_FLAGS) $(LIB_CFLAGS) -c $(SRC) -o build/lib/memoman.o
+	$(AR) rcs $@ build/lib/memoman.o
+
+install: $(LIB)
+	install -d $(DESTDIR)$(PREFIX)/include $(DESTDIR)$(PREFIX)/lib/pkgconfig
+	install -m 644 src/memoman.h $(DESTDIR)$(PREFIX)/include/
+	install -m 644 $(LIB) $(DESTDIR)$(PREFIX)/lib/
+	printf 'prefix=%s\nName: memoman\nDescription: TLSF allocator over caller-provided memory\nVersion: %s\nCflags: -I$${prefix}/include\nLibs: -L$${prefix}/lib -lmemoman\n' \
+	  '$(PREFIX)' '$(VERSION)' > $(DESTDIR)$(PREFIX)/lib/pkgconfig/memoman.pc
 
 # Pre-push gate: all optimization levels, sanitizers, fuzzing, examples. See scripts/check.sh.
 check:

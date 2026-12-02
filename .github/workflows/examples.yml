@@ -34,6 +34,10 @@ jobs:
       - name: Allow ThreadSanitizer
         run: sudo sysctl -w vm.mmap_rnd_bits=28
 
+      # 32-bit glibc for the m32 configuration (native 32-bit x86 under ASan+UBSan).
+      - name: Install gcc-multilib
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+
       - name: make check
         id: check
         continue-on-error: true

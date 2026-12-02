@@ -123,11 +123,24 @@ machines.
 ```bash
 make run                    # build + run the unit tests
 make run DEBUG=1 TIMING=1   # full per-test output + per-test timing
-make check                  # pre-push gate: -O0/-O2/-O3 -flto, ASan+UBSan, TSan, every layout, fuzz, examples (~2 min)
+make check                  # pre-push gate: -O0/-O2/-O3 -flto, ASan+UBSan, TSan, every layout, 32-bit x86, fuzz, examples, install (~3 min)
 make check-wasm             # unit tests + fuzz in every layout as 32-bit wasm32 (fetches wasi-sdk, wasmtime)
 make debug                  # tests with debug symbols (no separate allocator mode)
 make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N for time mode)
 ```
+
+## Using It
+
+memoman is one file: add `src/memoman.c` and `src/memoman.h` to your build. Or install a static library and a
+pkg-config file (`pkg-config --cflags --libs memoman`):
+
+```bash
+make install PREFIX=$HOME/.local                                     # default layout
+make install PREFIX=$HOME/.local LIB_CFLAGS="-O2 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=16"   # a layout option
+```
+
+It builds with GCC, Clang and MSVC (bit scans use their builtins or intrinsics); other C99 compilers get
+portable C (`MEMOMAN_NO_BUILTINS` forces it).
 
 ## Benchmarks & Examples
 

@@ -14,12 +14,13 @@ How to use this file:
 
 ## Status
 
-- Branch `review-fixes`. Steps 0–5 are done; **next: step 6 (packaging and features)**.
+- Branch `review-fixes`. Steps 0–5 are done; step 6 is under way (#6 and #10 done).
 - No open memory-safety bugs: #1, #2 and #3 are fixed with regression tests.
-- Gate: `make check` passes (298 checks, no expected failures), the default layout plus three others
+- Gate: `make check` passes (390 checks, no expected failures), the default layout plus four other configurations and
+  native 32-bit x86 under ASan+UBSan (`m32`, needs gcc-multilib; CI installs it)
   (`scripts/layouts.sh`).
   Branch coverage of `memoman.c` by the unit tests: 84.8% taken at step 3 (73% at the baseline).
-  `make check-wasm` runs the unit tests and fuzzer in every layout as 32-bit wasm32 (179 checks), in CI too.
+  `make check-wasm` runs the unit tests and fuzzer in every configuration as 32-bit wasm32 (224 checks), in CI too.
   CI runs `make check` and the comparison on every push, and publishes the results dashboard
   (<https://tylerguest.github.io/memoman/>).
 - Against the competition: ahead of rlsf on plain and 16 B aligned malloc/free and in every mixed-alignment
@@ -218,8 +219,8 @@ scorecard updated.
   that); the test heap is built from several pools when the max block is small. `malloc_align16_pct` 100 in
   `frame_loop` and `doc_store`. Padding costs memory: `doc_store` peak +1.4%. Numbers: G1, G2, scorecard.
 - [ ] **Step 6. Packaging and features.**
-  - library target (#10);
-  - CI additions (#11: 32-bit build, short soak, branch coverage);
+  - library target (#10), done;
+  - CI additions (#11: 32-bit build done; short soak, branch coverage);
   - debug mode with sanitizer/Valgrind hooks (#7, #24, #29);
   - stats and lock hooks (#8, #25);
   - exact-fit fallback (#6), done;
@@ -348,10 +349,14 @@ scorecard updated.
 
 ### Packaging
 
-- [ ] **10. Library build.** Step 6.
+- [x] **10. Library build.** Done in step 6: `make lib` / `make install` (`PREFIX`, `DESTDIR`, `LIB_CFLAGS`
+  for layout options) with a pkg-config file; MSVC intrinsics and portable C bit scans (`MEMOMAN_NO_BUILTINS`,
+  run as a configuration in both gates). `make check` installs, builds a program with pkg-config, builds the
+  library with clang `-Werror` (it failed before: `fls_u32` unused on 64-bit) and compiles memoman.c in MSVC
+  mode with clang-cl. No CMake: one source file is simpler to add to a CMake build than a package. Was:
   There's no `libmemoman.a` target (though `.gitignore` expects one), no install, and no CMake or
   pkg-config. `__builtin_clz*` blocks MSVC builds.
-- [~] **11. CI.** Done in step 1:
+- [~] **11. CI.** 32-bit build done in step 6 (`m32` in `make check`, plus wasm32). Done in step 1:
   - `make check` (unit tests at `-O0`/`-O2`/`-O3 -flto`, ASan+UBSan, TSan, fuzz, framework self-tests,
     examples) locally and in GitHub Actions on every push;
   - the results dashboard, which flags deterministic-metric changes;

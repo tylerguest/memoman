@@ -157,30 +157,51 @@ MM_STATIC_ASSERT(offsetof(tlsf_block_t, prev_free) == (BLOCK_START_OFFSET + size
 MM_STATIC_ASSERT(TLSF_MIN_BLOCK_SIZE >= (3 * sizeof(void*)), min_block_has_links_and_prev_footer);
 MM_STATIC_ASSERT(SL_INDEX_COUNT <= (sizeof(unsigned int) * 8), sl_bitmap_fits_uint);
 MM_STATIC_ASSERT(FL_INDEX_COUNT <= (sizeof(unsigned int) * 8), fl_bitmap_fits_uint);
+MM_STATIC_ASSERT(sizeof(unsigned int) == 4, bit_scans_assume_32_bit_int);
 
 /*
-** Bit operations (ffs/fls).
-**
-** Note: our bitmaps are `unsigned int`, mirroring TLSF 3.1.
+** Bit scans: ffs_u32 is the lowest set bit of a bitmap word (`unsigned int`, as in TLSF 3.1), fls_sizet the
+** highest of a size; -1 for 0. GCC and Clang use builtins and MSVC intrinsics; other compilers, or
+** MEMOMAN_NO_BUILTINS, get portable C (tested as its own configuration in `make check`).
 */
-static inline int fls_u32(unsigned int word) {
-  if (!word) return -1;
-  return 31 - __builtin_clz(word);
-}
-
-static inline int ffs_u32(unsigned int word) {
-  if (!word) return -1;
-  return __builtin_ctz(word);
-}
-
-static inline int fls_sizet(size_t word) {
-  if (!word) return -1;
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(MEMOMAN_NO_BUILTINS)
+static inline int ffs_u32(unsigned int w) { return w ? __builtin_ctz(w) : -1; }
 #if SIZE_MAX > 0xffffffffu
-  return 63 - __builtin_clzll((unsigned long long)word);
+static inline int fls_sizet(size_t w) { return w ? 63 - __builtin_clzll((unsigned long long)w) : -1; }
 #else
-  return fls_u32((unsigned int)word);
+static inline int fls_sizet(size_t w) { return w ? 31 - __builtin_clz((unsigned int)w) : -1; }
 #endif
+#elif defined(_MSC_VER) && !defined(MEMOMAN_NO_BUILTINS)
+unsigned char _BitScanForward(unsigned long*, unsigned long);
+#pragma intrinsic(_BitScanForward)
+static inline int ffs_u32(unsigned int w) { unsigned long i; return _BitScanForward(&i, w) ? (int)i : -1; }
+#if SIZE_MAX > 0xffffffffu
+unsigned char _BitScanReverse64(unsigned long*, unsigned long long);
+#pragma intrinsic(_BitScanReverse64)
+static inline int fls_sizet(size_t w) { unsigned long i; return _BitScanReverse64(&i, w) ? (int)i : -1; }
+#else
+unsigned char _BitScanReverse(unsigned long*, unsigned long);
+#pragma intrinsic(_BitScanReverse)
+static inline int fls_sizet(size_t w) { unsigned long i; return _BitScanReverse(&i, w) ? (int)i : -1; }
+#endif
+#else
+static inline int fls_u32(unsigned int w) {
+  int bit = 31;
+  if (!w) return -1;
+  if (!(w & 0xffff0000u)) w <<= 16, bit -= 16;
+  if (!(w & 0xff000000u)) w <<= 8, bit -= 8;
+  if (!(w & 0xf0000000u)) w <<= 4, bit -= 4;
+  if (!(w & 0xc0000000u)) w <<= 2, bit -= 2;
+  return w & 0x80000000u ? bit : bit - 1;
 }
+static inline int ffs_u32(unsigned int w) { return fls_u32(w & (0u - w)); }
+static inline int fls_sizet(size_t w) {
+#if SIZE_MAX > 0xffffffffu
+  if (w >> 32) return 32 + fls_u32((unsigned int)(w >> 32));
+#endif
+  return fls_u32((unsigned int)w);
+}
+#endif
 
 static inline size_t block_size(tlsf_block_t* block) {
   return block->size & TLSF_SIZE_MASK;

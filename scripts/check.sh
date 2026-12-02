@@ -3,11 +3,14 @@
 #
 # The pre-push gate (`make check`). Builds every configuration into
 # build/check/<config>/ (never touches tests/bin) and runs:
-#   1. unit tests at -O0, -O2, -O3 -flto, ASan+UBSan and ThreadSanitizer
+#   1. unit tests at -O0, -O2, -O3 -flto, ASan+UBSan and ThreadSanitizer, in every configuration of
+#      scripts/layouts.sh, and as 32-bit x86 under ASan+UBSan if gcc-multilib is installed
 #   2. framework self-tests (must fail: they prove broken tests are caught)
 #   3. the op fuzzer under ASan+UBSan and at -O2
 #   4. multi_heap under ThreadSanitizer
 #   5. the example workloads (scripts/run_examples.sh)
+#   6. packaging: `make install` into build/check, a program built against it with pkg-config, the library
+#      built by clang with -Werror, and (if clang-cl is installed) memoman.c in MSVC mode, 64- and 32-bit
 #
 # Known failures are listed in XFAIL with the REVIEW.md item that fixes them.
 # They are reported but don't fail the gate; one that starts passing does fail
@@ -41,6 +44,15 @@ CONFIGS=(O0 O2 O3lto asan tsan)
 . scripts/layouts.sh
 for l in "${LAYOUTS[@]}"; do CONFIG[$l]="-O2 -DNDEBUG ${LAYOUT_FLAGS[$l]}"; done
 CONFIGS+=("${LAYOUTS[@]}")
+# Native 32-bit x86 under ASan+UBSan, where 32-bit glibc is installed (Ubuntu: gcc-multilib).
+FUZZ_CONFIGS=(asan O2 "${LAYOUTS[@]}")
+if echo 'int main(void) { return 0; }' | $CC -m32 -x c - -o /dev/null 2>/dev/null; then
+  CONFIG[m32]="-m32 ${CONFIG[asan]}"
+  CONFIGS+=(m32)
+  FUZZ_CONFIGS+=(m32)
+else
+  echo "note: no 32-bit x86 toolchain (gcc-multilib), m32 skipped"
+fi
 
 export ASAN_OPTIONS="detect_leaks=1:abort_on_error=0:halt_on_error=1"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
@@ -140,7 +152,7 @@ done
 
 # 3. Fuzzer.
 mkdir -p "$OUT/fuzz"
-for cfg in asan O2 "${LAYOUTS[@]}"; do
+for cfg in "${FUZZ_CONFIGS[@]}"; do
   echo "[fuzz:$cfg] ${FUZZ_SECONDS}s"
   log=$OUT/fuzz/$cfg.log
   if compile "$OUT/fuzz/fuzz_ops_$cfg" "${CONFIG[$cfg]}" tests/fuzz/fuzz_ops.c src/memoman.c >"$log" 2>&1; then
@@ -171,6 +183,35 @@ echo "[examples] scripts/run_examples.sh"
 log=$OUT/examples.log
 OUT=$OUT/examples.jsonl scripts/run_examples.sh >"$log" 2>&1
 result "examples" $? "$log"
+
+# 6. Packaging (#10).
+echo "[package] install + pkg-config"
+prefix=$PWD/$OUT/prefix
+log=$OUT/package.log
+rm -rf "$prefix"
+{
+  make --no-print-directory install PREFIX="$prefix" CC="$CC" &&
+    printf '#include <memoman.h>\nstatic _Alignas(16) unsigned char a[65536];\nint main(void) {\n  mm_t m = mm_create_with_pool(a, sizeof a);\n  mm_free(m, mm_malloc(m, 100));\n  return !mm_validate(m);\n}\n' >"$prefix/use.c" &&
+    # shellcheck disable=SC2046
+    $CC -std=c11 "$prefix/use.c" $(PKG_CONFIG_PATH=$prefix/lib/pkgconfig pkg-config --cflags --libs memoman) -o "$prefix/use" &&
+    "$prefix/use"
+} >"$log" 2>&1
+result "package:install" $? "$log"
+if command -v clang >/dev/null; then
+  log=$OUT/package_clang.log
+  clang -std=c99 -Wall -Wextra -Werror -O2 -Isrc -c src/memoman.c -o "$OUT/memoman_clang.o" >"$log" 2>&1
+  result "package:clang" $? "$log"
+fi
+if command -v clang-cl >/dev/null; then
+  # No Windows SDK here: a stub string.h, and builtins hidden so the MSVC intrinsics path is the one compiled.
+  mkdir -p "$OUT/msvc"
+  printf '#pragma once\n#include <stddef.h>\nvoid* memcpy(void*, const void*, size_t);\nvoid* memset(void*, int, size_t);\n' >"$OUT/msvc/string.h"
+  for m in 64 32; do
+    clang-cl -m$m /c /W4 /WX -U__clang__ -U__GNUC__ /Isrc "/I$OUT/msvc" src/memoman.c \
+      "/Fo$OUT/msvc/memoman$m.obj" >"$OUT/msvc/$m.log" 2>&1
+    result "package:msvc$m" $? "$OUT/msvc/$m.log"
+  done
+fi
 
 echo
 printf 'check: %d passed, %d failed, %d expected failures (%ds)\n' \
