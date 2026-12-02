@@ -136,7 +136,7 @@ static void record_block(demo_stats_t* stats, void* ptr) {
   if (block_size > stats->peak_block_size) { stats->peak_block_size = block_size; }
 }
 
-static int build_frame(tlsf_t mm, demo_stats_t* stats, char** screen_out, draw_cmd_t** commands_out, uint8_t** upload_out) {
+static int build_frame(mm_t mm, demo_stats_t* stats, char** screen_out, draw_cmd_t** commands_out, uint8_t** upload_out) {
   size_t screen_bytes = SCREEN_W * SCREEN_H;
   size_t command_bytes = MAX_PARTICLES * sizeof(draw_cmd_t);
   size_t upload_bytes = screen_bytes;
@@ -241,7 +241,7 @@ static void draw_screen(const char* screen, const demo_stats_t* stats) {
   fflush(stdout);
 }
 
-static int run_frame(tlsf_t mm, demo_stats_t* stats) {
+static int run_frame(mm_t mm, demo_stats_t* stats) {
   char* screen = NULL;
   draw_cmd_t* commands = NULL;
   uint8_t* upload = NULL;
@@ -259,7 +259,7 @@ static int run_frame(tlsf_t mm, demo_stats_t* stats) {
 }
 
 int main(void) {
-  tlsf_t mm;
+  mm_t mm;
   demo_stats_t stats = {0};
   uint64_t next_frame_ns;
   signal(SIGINT, on_sigint);
@@ -285,12 +285,13 @@ int main(void) {
   }
   printf("\033[?25h");
   printf("\nshutting down...\n");
-  if (!mm_reset(mm)) {
-    fprintf(stderr, "allocator reset failed: live allocations remain\n");
+  /* The pool can only be removed once it is entirely free. */
+  if (!mm_remove_pool(mm, mm_get_pool(mm))) {
+    fprintf(stderr, "leak check failed: live allocations remain\n");
     mm_destroy(mm);
     return 1;
   }
-  printf("allocator reset: ok\n");
+  printf("leak check: ok\n");
   printf("frames completed: %llu\n", (unsigned long long)stats.frames);
   printf("allocation failures: %llu\n", (unsigned long long)stats.allocation_failures);
   mm_destroy(mm);

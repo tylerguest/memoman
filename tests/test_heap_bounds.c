@@ -8,7 +8,7 @@
 */
 
 static int test_free_null(void) {
-  mm_free(NULL);
+  mm_free(test_heap, NULL);
   return 1;
 }
 

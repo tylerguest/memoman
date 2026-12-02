@@ -1,5 +1,4 @@
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 
 static int test_constants_match_tlsf(void) {
   ASSERT_EQ(BLOCK_HEADER_OVERHEAD, sizeof(size_t));
@@ -14,24 +13,24 @@ static int test_offset_placement(void) {
 }
 
 static int test_user_pointer_matches_offset(void) {
-  void* ptr = mm_malloc(32);
+  void* ptr = mm_malloc(test_heap, 32);
   ASSERT_NOT_NULL(ptr);
 
   tlsf_block_t* block = (tlsf_block_t*)((char*)ptr - BLOCK_START_OFFSET);
   ASSERT_EQ((char*)ptr, (char*)block + BLOCK_START_OFFSET);
 
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
   return 1;
 }
 
 static int test_free_links_live_in_payload(void) {
-  void* ptr = mm_malloc(64);
+  void* ptr = mm_malloc(test_heap, 64);
   ASSERT_NOT_NULL(ptr);
 
   tlsf_block_t* block = (tlsf_block_t*)((char*)ptr - BLOCK_START_OFFSET);
-  size_t usable_before = (mm_block_size)(ptr);
+  size_t usable_before = mm_block_size(ptr);
 
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
 
   size_t free_size = block->size & TLSF_SIZE_MASK;
   char* payload = (char*)block + BLOCK_START_OFFSET;

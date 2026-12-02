@@ -100,7 +100,7 @@ static void mix_audio(float* samples, size_t count, unsigned frame) {
   for (size_t i = 0; i < count; i++) { samples[i] = value; }
 }
 
-static int run_frame(tlsf_t mm, unsigned frame, demo_stats_t* stats) {
+static int run_frame(mm_t mm, unsigned frame, demo_stats_t* stats) {
   size_t command_count = 3u;
   size_t particle_count = 64u + (frame % MAX_PARTICLES);
   size_t particle_bytes = particle_count * sizeof(particle_t);
@@ -209,7 +209,7 @@ static void print_stats(const demo_stats_t* stats, uint64_t seconds) {
 }
 
 int main(void) {
-  tlsf_t mm;
+  mm_t mm;
   demo_stats_t stats = {0};
   uint64_t start_ns;
   uint64_t next_frame_ns;
@@ -255,13 +255,14 @@ int main(void) {
 
   printf("\nshutting down...\n");
 
-  if (!mm_reset(mm)) {
-    fprintf(stderr, "allocator reset failed: live allocations remain\n");
+  /* The pool can only be removed once it is entirely free. */
+  if (!mm_remove_pool(mm, mm_get_pool(mm))) {
+    fprintf(stderr, "leak check failed: live allocations remain\n");
     mm_destroy(mm);
     return 1;
   }
 
-  printf("allocator reset: ok\n");
+  printf("leak check: ok\n");
   printf("frames completed: %llu\n", (unsigned long long)stats.frames);
   printf("allocation failures: %llu\n", (unsigned long long)stats.allocation_failures);
 

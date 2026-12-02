@@ -5,21 +5,21 @@
 /* === Edge Cases === */
 
 static int null_is_malloc(void) {
-  void* ptr = mm_realloc(NULL, 100);
+  void* ptr = mm_realloc(test_heap, NULL, 100);
   ASSERT_NOT_NULL(ptr);
 
-  size_t usable = (mm_block_size)(ptr);
+  size_t usable = mm_block_size(ptr);
   ASSERT_GE(usable, 100);
 
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
   return 1;
 }
 
 static int zero_is_free(void) {
-  void* ptr = mm_malloc(100);
+  void* ptr = mm_malloc(test_heap, 100);
   ASSERT_NOT_NULL(ptr);
 
-  void* result = mm_realloc(ptr, 0);
+  void* result = mm_realloc(test_heap, ptr, 0);
   ASSERT_NULL(result);
 
   /* ptr is now freed - don't use it */
@@ -27,7 +27,7 @@ static int zero_is_free(void) {
 }
 
 static int null_and_zero(void) {
-  void* result = mm_realloc(NULL, 0);
+  void* result = mm_realloc(test_heap, NULL, 0);
   ASSERT_NULL(result);
   return 1;
 }
@@ -40,177 +40,177 @@ static int invalid_ptr(void) {
 /* === Data Preservation === */
 
 static int preserves_data_grow(void) {
-  char* ptr = mm_malloc(50);
+  char* ptr = mm_malloc(test_heap, 50);
   ASSERT_NOT_NULL(ptr);
 
   /* Fill with pattern */
   for (int i = 0; i < 50; i++) { ptr[i] = (char)i; }
 
   /* Grow to 200 bytes */
-  char* new_ptr = mm_realloc(ptr, 200);
+  char* new_ptr = mm_realloc(test_heap, ptr, 200);
   ASSERT_NOT_NULL(new_ptr);
 
   /* Verify old data preserved */
   for (int i = 0; i < 50; i++) { ASSERT_EQ(new_ptr[i], (char)i); }
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int preserves_data_shrink(void) {
-  char* ptr = mm_malloc(200);
+  char* ptr = mm_malloc(test_heap, 200);
   ASSERT_NOT_NULL(ptr);
 
   /* Fill with pattern */
   for (int i = 0; i < 200; i++) { ptr[i] = (char)i; }
 
   /* Shrink to 50 bytes */
-  char* new_ptr = mm_realloc(ptr, 50);
+  char* new_ptr = mm_realloc(test_heap, ptr, 50);
   ASSERT_NOT_NULL(new_ptr);
 
   /* Verify first 50 bytes preserved */
   for (int i = 0; i < 50; i++) { ASSERT_EQ(new_ptr[i], (char)i); }
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int preserves_data_same_size(void) {
-  int* arr = mm_malloc(10 * sizeof(int));
+  int* arr = mm_malloc(test_heap, 10 * sizeof(int));
   ASSERT_NOT_NULL(arr);
 
   for (int i = 0; i < 10; i++) { arr[i] = i * 100; }
 
   /* Realloc to same size */
-  int* new_arr = mm_realloc(arr, 10 * sizeof(int));
+  int* new_arr = mm_realloc(test_heap, arr, 10 * sizeof(int));
   ASSERT_NOT_NULL(new_arr);
 
   /* Verify data intact */
   for (int i = 0; i < 10; i++) { ASSERT_EQ(new_arr[i], i * 100); }
   
-  mm_free(new_arr);
+  mm_free(test_heap, new_arr);
   return 1;
 } 
 
 /* === Size Changes === */
 
 static int grow_small_to_medium(void) {
-  void* ptr = mm_malloc(64);
+  void* ptr = mm_malloc(test_heap, 64);
   ASSERT_NOT_NULL(ptr);
 
-  void* new_ptr = mm_realloc(ptr, 1024);
+  void* new_ptr = mm_realloc(test_heap, ptr, 1024);
   ASSERT_NOT_NULL(new_ptr);
 
-  size_t usable = (mm_block_size)(new_ptr);
+  size_t usable = mm_block_size(new_ptr);
   ASSERT_GE(usable, 1024);
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int shrink_medium_to_small(void) {
-  void* ptr = mm_malloc(1024);
+  void* ptr = mm_malloc(test_heap, 1024);
   ASSERT_NOT_NULL(ptr);
 
-  void* new_ptr = mm_realloc(ptr, 64);
+  void* new_ptr = mm_realloc(test_heap, ptr, 64);
   ASSERT_NOT_NULL(new_ptr);
 
-  size_t usable = (mm_block_size)(new_ptr);
+  size_t usable = mm_block_size(new_ptr);
   ASSERT_GE(usable, 64);
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int grow_to_large_block(void) {
   /* Start small, grow to >1MB (mmap territory) */
-  void* ptr = mm_malloc(100);
+  void* ptr = mm_malloc(test_heap, 100);
   ASSERT_NOT_NULL(ptr);
 
-  void* new_ptr = mm_realloc(ptr, 2 * 1024 * 1024);
+  void* new_ptr = mm_realloc(test_heap, ptr, 2 * 1024 * 1024);
   ASSERT_NOT_NULL(new_ptr);
 
-  size_t usable = (mm_block_size)(new_ptr);
+  size_t usable = mm_block_size(new_ptr);
   ASSERT_GE(usable, 2 * 1024 * 1024);
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int shrink_from_large_block(void) {
   /* Start large, shrink to TLSF size */
-  void* ptr = mm_malloc(2 * 1024 * 1024);
+  void* ptr = mm_malloc(test_heap, 2 * 1024 * 1024);
   ASSERT_NOT_NULL(ptr);
 
-  void* new_ptr = mm_realloc(ptr, 100);
+  void* new_ptr = mm_realloc(test_heap, ptr, 100);
   ASSERT_NOT_NULL(new_ptr);
 
-  size_t usable = (mm_block_size)(new_ptr);
+  size_t usable = mm_block_size(new_ptr);
   ASSERT_GE(usable, 100);
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 /* === In-Place Operations (Task 3.3) === */
 
 static int inplace_shrink_same_pointer(void) {
-  mm_reset_allocator();
+  mm_reset(test_heap);
   
-  void* ptr = mm_malloc(1024);
+  void* ptr = mm_malloc(test_heap, 1024);
   ASSERT_NOT_NULL(ptr);
   
   void* original = ptr;
   
   /* Shrink should return same pointer */
-  void* new_ptr = mm_realloc(ptr, 256);
+  void* new_ptr = mm_realloc(test_heap, ptr, 256);
   ASSERT_NOT_NULL(new_ptr);
   ASSERT_EQ(new_ptr, original);
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int inplace_grow_same_pointer(void) {
-  mm_reset_allocator();
+  mm_reset(test_heap);
   
   /* Allocate two blocks, free second to create adjacent free space */
-  void* ptr1 = mm_malloc(256);
-  void* ptr2 = mm_malloc(512);
+  void* ptr1 = mm_malloc(test_heap, 256);
+  void* ptr2 = mm_malloc(test_heap, 512);
   ASSERT_NOT_NULL(ptr1);
   ASSERT_NOT_NULL(ptr2);
   
   void* original = ptr1;
-  mm_free(ptr2);
+  mm_free(test_heap, ptr2);
   
   /* Grow should absorb adjacent free block and return same pointer */
-  void* new_ptr = mm_realloc(ptr1, 512);
+  void* new_ptr = mm_realloc(test_heap, ptr1, 512);
   ASSERT_NOT_NULL(new_ptr);
   ASSERT_EQ(new_ptr, original);
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int inplace_same_size_same_pointer(void) {
-  void* ptr = mm_malloc(512);
+  void* ptr = mm_malloc(test_heap, 512);
   ASSERT_NOT_NULL(ptr);
   
   void* original = ptr;
   
   /* Same size should return same pointer */
-  void* new_ptr = mm_realloc(ptr, 512);
+  void* new_ptr = mm_realloc(test_heap, ptr, 512);
   ASSERT_NOT_NULL(new_ptr);
   ASSERT_EQ(new_ptr, original);
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int inplace_shrink_preserves_data(void) {
-  mm_reset_allocator();
+  mm_reset(test_heap);
   
-  char* ptr = mm_malloc(1024);
+  char* ptr = mm_malloc(test_heap, 1024);
   ASSERT_NOT_NULL(ptr);
   
   /* Fill with pattern */
@@ -219,23 +219,23 @@ static int inplace_shrink_preserves_data(void) {
   void* original = ptr;
   
   /* Shrink in place */
-  char* new_ptr = mm_realloc(ptr, 256);
+  char* new_ptr = mm_realloc(test_heap, ptr, 256);
   ASSERT_NOT_NULL(new_ptr);
   ASSERT_EQ(new_ptr, original);
   
   /* Verify data preserved */
   for (int i = 0; i < 256; i++) { ASSERT_EQ(new_ptr[i], (char)(i & 0xFF)); }
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int inplace_grow_preserves_data(void) {
-  mm_reset_allocator();
+  mm_reset(test_heap);
   
   /* Setup: allocate and free to create fragmentation */
-  void* ptr1 = mm_malloc(256);
-  void* ptr2 = mm_malloc(512);
+  void* ptr1 = mm_malloc(test_heap, 256);
+  void* ptr2 = mm_malloc(test_heap, 512);
   ASSERT_NOT_NULL(ptr1);
   ASSERT_NOT_NULL(ptr2);
   
@@ -243,17 +243,17 @@ static int inplace_grow_preserves_data(void) {
   for (int i = 0; i < 256; i++) { ((char*)ptr1)[i] = (char)(i & 0xFF); }
   
   void* original = ptr1;
-  mm_free(ptr2);
+  mm_free(test_heap, ptr2);
   
   /* Grow in place */
-  char* new_ptr = mm_realloc(ptr1, 512);
+  char* new_ptr = mm_realloc(test_heap, ptr1, 512);
   ASSERT_NOT_NULL(new_ptr);
   ASSERT_EQ(new_ptr, original);
   
   /* Verify original data preserved */
   for (int i = 0; i < 256; i++) { ASSERT_EQ(new_ptr[i], (char)(i & 0xFF)); }
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
@@ -261,21 +261,21 @@ static int inplace_grow_preserves_data(void) {
 
 static int large_block_realloc_always_moves(void) {
   /* Large blocks (>=1MB) should always use slow path */
-  void* ptr = mm_malloc(2 * 1024 * 1024);
+  void* ptr = mm_malloc(test_heap, 2 * 1024 * 1024);
   ASSERT_NOT_NULL(ptr);
   
   /* Realloc large block - should allocate new block */
-  void* new_ptr = mm_realloc(ptr, 3 * 1024 * 1024);
+  void* new_ptr = mm_realloc(test_heap, ptr, 3 * 1024 * 1024);
   ASSERT_NOT_NULL(new_ptr);
   
   /* May or may not be same address, but should work correctly */
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int large_block_realloc_preserves_data(void) {
   size_t large_size = 2 * 1024 * 1024;
-  char* ptr = mm_malloc(large_size);
+  char* ptr = mm_malloc(test_heap, large_size);
   ASSERT_NOT_NULL(ptr);
   
   /* Fill with pattern (sample some locations) */
@@ -284,7 +284,7 @@ static int large_block_realloc_preserves_data(void) {
   ptr[large_size - 1] = 0xCC;
   
   /* Realloc to larger size */
-  char* new_ptr = mm_realloc(ptr, 3 * 1024 * 1024);
+  char* new_ptr = mm_realloc(test_heap, ptr, 3 * 1024 * 1024);
   ASSERT_NOT_NULL(new_ptr);
   
   /* Verify data preserved */
@@ -292,137 +292,137 @@ static int large_block_realloc_preserves_data(void) {
   ASSERT_EQ(new_ptr[1000], (char)0xBB);
   ASSERT_EQ(new_ptr[large_size - 1], (char)0xCC);
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int large_block_shrink_to_small(void) {
   /* Shrink from large (>=1MB) to small TLSF block */
   size_t large_size = 2 * 1024 * 1024;
-  char* ptr = mm_malloc(large_size);
+  char* ptr = mm_malloc(test_heap, large_size);
   ASSERT_NOT_NULL(ptr);
   
   /* Fill pattern */
   for (int i = 0; i < 512; i++) { ptr[i] = (char)(i & 0xFF); }
   
   /* Shrink to small size */
-  char* new_ptr = mm_realloc(ptr, 512);
+  char* new_ptr = mm_realloc(test_heap, ptr, 512);
   ASSERT_NOT_NULL(new_ptr);
   
   /* Verify data preserved */
   for (int i = 0; i < 512; i++) { ASSERT_EQ(new_ptr[i], (char)(i & 0xFF)); }
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int large_block_grow_from_small(void) {
   /* Grow from small TLSF block to large (>=1MB) */
-  char* ptr = mm_malloc(512);
+  char* ptr = mm_malloc(test_heap, 512);
   ASSERT_NOT_NULL(ptr);
   
   /* Fill pattern */
   for (int i = 0; i < 512; i++) { ptr[i] = (char)(i & 0xFF); }
   
   /* Grow to large size */
-  char* new_ptr = mm_realloc(ptr, 2 * 1024 * 1024);
+  char* new_ptr = mm_realloc(test_heap, ptr, 2 * 1024 * 1024);
   ASSERT_NOT_NULL(new_ptr);
   
   
   /* Verify data preserved */
   for (int i = 0; i < 512; i++) { ASSERT_EQ(new_ptr[i], (char)(i & 0xFF)); }
   
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 /* === Multiple Reallocs === */
 
 static int realloc_chain(void) {
-  void* ptr = mm_malloc(10);
+  void* ptr = mm_malloc(test_heap, 10);
   ASSERT_NOT_NULL(ptr);
 
   /* Chain of reallocs */
-  ptr = mm_realloc(ptr, 50);
+  ptr = mm_realloc(test_heap, ptr, 50);
   ASSERT_NOT_NULL(ptr);
 
-  ptr = mm_realloc(ptr, 200);
+  ptr = mm_realloc(test_heap, ptr, 200);
   ASSERT_NOT_NULL(ptr);
 
-  ptr = mm_realloc(ptr, 100);
+  ptr = mm_realloc(test_heap, ptr, 100);
   ASSERT_NOT_NULL(ptr);
 
-  ptr = mm_realloc(ptr, 500);
+  ptr = mm_realloc(test_heap, ptr, 500);
   ASSERT_NOT_NULL(ptr);
 
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
   return 1;
 }
 
 static int realloc_with_pattern(void) {
-  char* ptr = mm_malloc(32);
+  char* ptr = mm_malloc(test_heap, 32);
   ASSERT_NOT_NULL(ptr);
   memset(ptr, 0xAA, 32);
 
   /* Grow and verify pattern preserved */
-  ptr = mm_realloc(ptr, 128);
+  ptr = mm_realloc(test_heap, ptr, 128);
   ASSERT_NOT_NULL(ptr);
   for (int i = 0; i < 32; i++) { ASSERT_EQ((unsigned char)ptr[i], 0xAA); }
 
   /* Shrink and verify pattern still there */
-  ptr = mm_realloc(ptr, 64);
+  ptr = mm_realloc(test_heap, ptr, 64);
   ASSERT_NOT_NULL(ptr);
   for (int i = 0; i < 32; i++) { ASSERT_EQ((unsigned char)ptr[i], 0xAA); }
 
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
   return 1;
 }
 
 /* === Failure Cases === */
 
 static int failure_leaves_original(void) {
-  void* ptr = mm_malloc(100);
+  void* ptr = mm_malloc(test_heap, 100);
   ASSERT_NOT_NULL(ptr);
 
   /* Fill with data */
   memset(ptr, 0xBB, 100);
 
   /* Original pointer should still be valid */
-  ASSERT_EQ((mm_block_size)(ptr), (mm_block_size)(ptr));
+  ASSERT_EQ(mm_block_size(ptr), mm_block_size(ptr));
 
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
   return 1;
 }
 
 /* === Parameterized Tests === */
 
 static int grow(size_t size) {
-  void* ptr = mm_malloc(size);
+  void* ptr = mm_malloc(test_heap, size);
   ASSERT_NOT_NULL(ptr);
 
-  void* new_ptr = mm_realloc(ptr, size * 2);
+  void* new_ptr = mm_realloc(test_heap, ptr, size * 2);
   ASSERT_NOT_NULL(new_ptr);
 
-  size_t usable = (mm_block_size)(new_ptr);
+  size_t usable = mm_block_size(new_ptr);
   ASSERT_GE(usable, size * 2);
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 
 static int shrink(size_t size) {
   if (size < 2) return 1;  /* Skip too-small sizes */
 
-  void* ptr = mm_malloc(size);
+  void* ptr = mm_malloc(test_heap, size);
   ASSERT_NOT_NULL(ptr);
 
-  void* new_ptr = mm_realloc(ptr, size / 2);
+  void* new_ptr = mm_realloc(test_heap, ptr, size / 2);
   ASSERT_NOT_NULL(new_ptr);
 
-  size_t usable = (mm_block_size)(new_ptr);
+  size_t usable = mm_block_size(new_ptr);
   ASSERT_GE(usable, size / 2);
 
-  mm_free(new_ptr);
+  mm_free(test_heap, new_ptr);
   return 1;
 }
 

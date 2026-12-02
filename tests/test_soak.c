@@ -44,14 +44,14 @@ typedef struct {
 } soak_alloc_api_t;
 
 static int mm_backend_init(void) { return 1; }
-static void mm_backend_reset(void) { TEST_RESET(); }
+static void mm_backend_reset(void) { mm_reset(test_heap); }
 static void mm_backend_destroy(void) {}
-static void* mm_backend_malloc(size_t size) { return (mm_malloc)(sys_allocator, size); }
-static void mm_backend_free(void* ptr) { (mm_free)(sys_allocator, ptr); }
-static void* mm_backend_realloc(void* ptr, size_t size) { return (mm_realloc)(sys_allocator, ptr, size); }
-static void* mm_backend_memalign(size_t a, size_t size) { return (mm_memalign)(sys_allocator, a, size); }
-static size_t mm_backend_block_size(void* ptr) { return (mm_block_size)(ptr); }
-static int mm_backend_validate(void) { return (mm_validate)(sys_allocator); }
+static void* mm_backend_malloc(size_t size) { return mm_malloc(test_heap, size); }
+static void mm_backend_free(void* ptr) { mm_free(test_heap, ptr); }
+static void* mm_backend_realloc(void* ptr, size_t size) { return mm_realloc(test_heap, ptr, size); }
+static void* mm_backend_memalign(size_t a, size_t size) { return mm_memalign(test_heap, a, size); }
+static size_t mm_backend_block_size(void* ptr) { return mm_block_size(ptr); }
+static int mm_backend_validate(void) { return mm_validate(test_heap); }
 
 static const soak_alloc_api_t g_memoman_api = {
   .name = "memoman",
@@ -253,8 +253,8 @@ static void soak_rt_try_locking(void) {
   }
 
   /* Lock/prefault memoman's static test pool (even if we're not using it). */
-  if (_test_pool) {
-    if (mlock(_test_pool, TEST_POOL_SIZE) != 0) {
+  if (test_heap_mem) {
+    if (mlock(test_heap_mem, TEST_POOL_SIZE) != 0) {
       if (verbose) printf("soak: rt mlock(pool) failed errno=%d (%s)\n", errno, strerror(errno));
     } else {
       if (verbose) printf("soak: rt mlock(pool) ok bytes=%zu\n", (size_t)TEST_POOL_SIZE);
@@ -263,7 +263,7 @@ static void soak_rt_try_locking(void) {
     long page = sysconf(_SC_PAGESIZE);
     if (page < 1) page = 4096;
     volatile uint8_t sink = 0;
-    const uint8_t* b = (const uint8_t*)_test_pool;
+    const uint8_t* b = (const uint8_t*)test_heap_mem;
     for (size_t off = 0; off < TEST_POOL_SIZE; off += (size_t)page) sink ^= b[off];
     (void)sink;
     if (verbose) printf("soak: rt prefault(pool) ok bytes=%zu page=%ld\n", (size_t)TEST_POOL_SIZE, page);
@@ -492,30 +492,30 @@ static int soak_pool_add_remove(uint32_t seed) {
   (void)seed;
   if (!api->has_pools) return 1;
 
-  TEST_RESET();
+  mm_reset(test_heap);
 
   size_t pool_bytes = 256 * 1024;
   void* raw = malloc(pool_bytes);
   ASSERT_NOT_NULL(raw);
 
-  pool_t pool2 = mm_add_pool(sys_allocator, raw, pool_bytes);
+  mm_pool_t pool2 = mm_add_pool(test_heap, raw, pool_bytes);
   if (!pool2) {
     free(raw);
     ASSERT(api->validate_fn());
     return 1;
   }
 
-  void* a = (mm_malloc)(sys_allocator, 64 * 1024);
-  void* b = (mm_malloc)(sys_allocator, 64 * 1024);
+  void* a = mm_malloc(test_heap, 64 * 1024);
+  void* b = mm_malloc(test_heap, 64 * 1024);
   if (a) fill_pattern(a, 64 * 1024, 0xA5);
   if (b) fill_pattern(b, 64 * 1024, 0x5A);
   ASSERT(api->validate_fn());
 
-  if (a) (mm_free)(sys_allocator, a);
-  if (b) (mm_free)(sys_allocator, b);
+  if (a) mm_free(test_heap, a);
+  if (b) mm_free(test_heap, b);
   ASSERT(api->validate_fn());
 
-  mm_remove_pool(sys_allocator, pool2);
+  mm_remove_pool(test_heap, pool2);
   ASSERT(api->validate_fn());
 
   free(raw);

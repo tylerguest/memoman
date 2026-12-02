@@ -1,5 +1,4 @@
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 
 static int ref_fls_u32(unsigned int word) {
   if (!word) return -1;
@@ -51,7 +50,7 @@ static int check_mapping_insert(size_t size) {
   int got_fl, got_sl;
   int exp_fl, exp_sl;
 
-  mm_get_mapping_indices(size, &got_fl, &got_sl);
+  mapping_insert(size, &got_fl, &got_sl);
   ref_mapping_insert(size, &exp_fl, &exp_sl);
 
   if (got_fl != exp_fl || got_sl != exp_sl) {
@@ -65,7 +64,7 @@ static int check_mapping_search(size_t size) {
   int got_fl, got_sl;
   int exp_fl, exp_sl;
 
-  mm_get_mapping_search_indices(size, &got_fl, &got_sl);
+  mapping_search(size, &got_fl, &got_sl);
   ref_mapping_search(size, &exp_fl, &exp_sl);
 
   if (got_fl != exp_fl || got_sl != exp_sl) {

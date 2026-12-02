@@ -2,74 +2,74 @@
 #include "../src/memoman.h"
 
 static int test_basic_coalesce_right(void) {
-  TEST_RESET();
-  void* a = mm_malloc(64);
-  void* b = mm_malloc(64);
-  void* guard = mm_malloc(64);
+  mm_reset(test_heap);
+  void* a = mm_malloc(test_heap, 64);
+  void* b = mm_malloc(test_heap, 64);
+  void* guard = mm_malloc(test_heap, 64);
   ASSERT_NOT_NULL(a);
   ASSERT_NOT_NULL(b);
   ASSERT_NOT_NULL(guard);
 
-  mm_free(b);
-  mm_free(a);
+  mm_free(test_heap, b);
+  mm_free(test_heap, a);
 
-  void* c = mm_malloc(100);
+  void* c = mm_malloc(test_heap, 100);
   ASSERT_EQ(c, a);
 
-  mm_free(c);
-  mm_free(guard);
+  mm_free(test_heap, c);
+  mm_free(test_heap, guard);
   return 1;
 }
 
 static int test_basic_coalesce_left(void) {
-  TEST_RESET();
-  void* a = mm_malloc(64);
-  void* b = mm_malloc(64);
-  void* guard = mm_malloc(64);
+  mm_reset(test_heap);
+  void* a = mm_malloc(test_heap, 64);
+  void* b = mm_malloc(test_heap, 64);
+  void* guard = mm_malloc(test_heap, 64);
 
-  mm_free(a);
-  mm_free(b);
+  mm_free(test_heap, a);
+  mm_free(test_heap, b);
 
-  void* c = mm_malloc(100);
+  void* c = mm_malloc(test_heap, 100);
   ASSERT_EQ(c, a);
 
-  mm_free(c);
-  mm_free(guard);
+  mm_free(test_heap, c);
+  mm_free(test_heap, guard);
   return 1;
 }
 
 static int test_sandwich_coalesce(void) {
-  TEST_RESET();
-  void* a = mm_malloc(64);
-  void* b = mm_malloc(64);
-  void* c = mm_malloc(64);
-  void* guard = mm_malloc(64);
+  mm_reset(test_heap);
+  void* a = mm_malloc(test_heap, 64);
+  void* b = mm_malloc(test_heap, 64);
+  void* c = mm_malloc(test_heap, 64);
+  void* guard = mm_malloc(test_heap, 64);
 
-  mm_free(a);
-  mm_free(c);
-  mm_free(b);
+  mm_free(test_heap, a);
+  mm_free(test_heap, c);
+  mm_free(test_heap, b);
 
-  void* d = mm_malloc(150);
+  void* d = mm_malloc(test_heap, 150);
   ASSERT_EQ(d, a);
 
-  mm_free(d);
-  mm_free(guard);
+  mm_free(test_heap, d);
+  mm_free(test_heap, guard);
   return 1;
 }
 
 static int test_fragmentation_survival(void) {
-  TEST_RESET();
+  mm_reset(test_heap);
   void* ptrs[100];
-  for(int i=0; i<100; i++) ptrs[i] = mm_malloc(64);
+  for(int i=0; i<100; i++) ptrs[i] = mm_malloc(test_heap, 64);
 
-  for(int i=0; i<100; i+=2) mm_free(ptrs[i]);
-  for(int i=1; i<100; i+=2) mm_free(ptrs[i]);
+  for(int i=0; i<100; i+=2) mm_free(test_heap, ptrs[i]);
+  for(int i=1; i<100; i+=2) mm_free(test_heap, ptrs[i]);
 
   size_t total_size = 100 * 64;
-  void* huge = mm_malloc(total_size);
+  void* huge = mm_malloc(test_heap, total_size);
   ASSERT_NOT_NULL(huge);
 
-  if (huge) mm_free(huge);
+  if (huge) mm_free(test_heap, huge);
   return 1;
 }
 

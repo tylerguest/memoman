@@ -223,10 +223,7 @@ static int reset_checked(bench_ctx_t* ctx, const char* name) {
     return 1;
   }
 
-  if (!mm_reset(ctx->alloc)) {
-    fprintf(stderr, "%s: mm_reset failed\n", name);
-    return 0;
-  }
+  mm_reset(ctx->alloc);
   return 1;
 }
 

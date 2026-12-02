@@ -1,53 +1,56 @@
+/* SPDX-License-Identifier: MIT */
+/* mm_reset (REVIEW.md #14): drops every allocation at once, leaving each pool one free block. */
 #include "test_framework.h"
 #include "../src/memoman.h"
-#include <stdint.h>
 
-static int test_reset_fails_with_live_blocks(void) {
-  uint8_t backing[64 * 1024] __attribute__((aligned(16)));
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+static _Alignas(16) unsigned char backing[64 * 1024];
+static _Alignas(16) unsigned char pool2[64 * 1024];
+
+static int test_reset_frees_live_blocks(void) {
+  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
+  mm_pool_t p2 = mm_add_pool(alloc, pool2, sizeof(pool2));
+  ASSERT_NOT_NULL(p2);
+  for (int i = 0; i < 20; i++) ASSERT_NOT_NULL(mm_malloc(alloc, 1000 + 100 * i));
+  ASSERT_NOT_NULL(mm_malloc(alloc, 40 * 1024));
 
-  void* p = (mm_malloc)(alloc, 1024);
-  ASSERT_NOT_NULL(p);
-  ASSERT_EQ((mm_reset)(alloc), 0);
-  (mm_free)(alloc, p);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_reset(alloc);
+  ASSERT(mm_validate(alloc));
+  /* Each pool is one free block again, which is exactly when mm_remove_pool accepts it. */
+  ASSERT_EQ(mm_remove_pool(alloc, p2), 1);
+  ASSERT_EQ(mm_remove_pool(alloc, mm_get_pool(alloc)), 1);
+  ASSERT(mm_validate(alloc));
   return 1;
 }
 
-static int test_reset_succeeds_when_all_free(void) {
-  uint8_t backing[64 * 1024] __attribute__((aligned(16)));
-  uint8_t pool2[64 * 1024] __attribute__((aligned(16)));
-
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+static int test_reset_empty_heap_is_unchanged(void) {
+  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
-  ASSERT_NOT_NULL(mm_add_pool(alloc, pool2, sizeof(pool2)));
+  void* p = mm_malloc(alloc, 1024);
+  ASSERT_NOT_NULL(p);
+  mm_free(alloc, p);
+  unsigned char before[sizeof(backing)];
+  memcpy(before, backing, sizeof(backing));
+  mm_reset(alloc);
+  ASSERT(memcmp(before, backing, sizeof(backing)) == 0);
+  return 1;
+}
 
-  void* a = (mm_malloc)(alloc, 1024);
-  void* b = (mm_malloc)(alloc, 2048);
-  ASSERT_NOT_NULL(a);
-  ASSERT_NOT_NULL(b);
-
-  (mm_free)(alloc, a);
-  (mm_free)(alloc, b);
-  ASSERT((mm_validate)(alloc));
-
-  ASSERT_EQ((mm_reset)(alloc), 1);
-  ASSERT((mm_validate)(alloc));
-
-  void* c = (mm_malloc)(alloc, 4096);
-  ASSERT_NOT_NULL(c);
-  (mm_free)(alloc, c);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+static int test_reset_without_pools(void) {
+  static _Alignas(16) unsigned char control[sizeof(struct mm_allocator)];
+  mm_t alloc = mm_create(control);
+  ASSERT_NOT_NULL(alloc);
+  mm_reset(alloc);
+  ASSERT(mm_validate(alloc));
+  ASSERT_NULL(mm_malloc(alloc, 16));
   return 1;
 }
 
 int main(void) {
   TEST_SUITE_BEGIN("Reset");
-  RUN_TEST(test_reset_fails_with_live_blocks);
-  RUN_TEST(test_reset_succeeds_when_all_free);
+  RUN_TEST(test_reset_frees_live_blocks);
+  RUN_TEST(test_reset_empty_heap_is_unchanged);
+  RUN_TEST(test_reset_without_pools);
   TEST_SUITE_END();
   TEST_MAIN_END();
 }

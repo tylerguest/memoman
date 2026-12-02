@@ -2,14 +2,14 @@
 #include "../src/memoman.h"
 
 static int test_headers_basic(void) {
-  char* ptr1 = (char*)mm_malloc(100);
-  char* ptr2 = (char*)mm_malloc(200);
-  char* ptr3 = (char*)mm_malloc(50);
+  char* ptr1 = (char*)mm_malloc(test_heap, 100);
+  char* ptr2 = (char*)mm_malloc(test_heap, 200);
+  char* ptr3 = (char*)mm_malloc(test_heap, 50);
   ASSERT_NOT_NULL(ptr1);
   ASSERT_NOT_NULL(ptr2);
   ASSERT_NOT_NULL(ptr3);
-  mm_free(ptr2);
-  mm_free(ptr1);
+  mm_free(test_heap, ptr2);
+  mm_free(test_heap, ptr1);
   return 1;
 }
 

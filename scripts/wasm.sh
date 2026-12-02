@@ -53,7 +53,7 @@ for cfg in O0 O2; do
     [ "$t" = test_soak ] && continue
     bin=$OUT/$cfg/$t.wasm
     # shellcheck disable=SC2086
-    check "$cfg:$t:build" "$OUT/$cfg/$t.build.log" $CC $BASE -$cfg "$src" src/memoman.c -o "$bin" $LIBS &&
+    check "$cfg:$t:build" "$OUT/$cfg/$t.build.log" $CC $BASE -$cfg "$src" -o "$bin" $LIBS &&
       check "$cfg:$t" "$OUT/$cfg/$t.log" run "$bin"
   done
 done

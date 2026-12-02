@@ -10,13 +10,12 @@
 */
 #define _DEFAULT_SOURCE
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 
 #include <stdint.h>
 #include <sys/mman.h>
 
 /* Main block = pool bytes minus the first block's header and the epilogue. */
-#define POOL_FOR_BLOCK(block) ((block) + 2 * BLOCK_HEADER_OVERHEAD)
+#define POOL_FOR_BLOCK(block) ((block) + mm_pool_overhead())
 
 static size_t max_pool(void) { return POOL_FOR_BLOCK(mm_block_size_max()); }
 
@@ -34,24 +33,24 @@ static int map_failed(size_t bytes) {
 }
 
 /* Control structure lives outside the pool so the pool size is exact. */
-static _Alignas(16) unsigned char control_mem[sizeof(mm_allocator_t)];
+static _Alignas(16) unsigned char control_mem[sizeof(struct mm_allocator)];
 
 /* The largest pool is accepted, usable, and validates. */
 static int test_max_pool_accepted(void) {
   size_t bytes = max_pool();
   void* mem = map_noreserve(bytes);
   if (!mem) return map_failed(bytes);
-  tlsf_t alloc = mm_create(control_mem);
+  mm_t alloc = mm_create(control_mem);
   ASSERT_NOT_NULL(alloc);
-  pool_t pool = mm_add_pool(alloc, mem, bytes);
+  mm_pool_t pool = mm_add_pool(alloc, mem, bytes);
   ASSERT_NOT_NULL(pool);
-  ASSERT((mm_validate)(alloc));
-  void* p = (mm_malloc)(alloc, 1 << 20);
+  ASSERT(mm_validate(alloc));
+  void* p = mm_malloc(alloc, 1 << 20);
   ASSERT_NOT_NULL(p);
   memset(p, 0xA5, 64);
-  (mm_free)(alloc, p);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, p);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   munmap(mem, bytes);
   return 1;
 }
@@ -69,18 +68,18 @@ static int test_oversized_pools_rejected(void) {
       if (!map_failed(bytes)) return 0;
       continue;
     }
-    tlsf_t alloc = mm_create(control_mem);
+    mm_t alloc = mm_create(control_mem);
     ASSERT_NOT_NULL(alloc);
     ASSERT_NULL(mm_add_pool(alloc, mem, bytes));
-    ASSERT((mm_validate)(alloc));
+    ASSERT(mm_validate(alloc));
     /* The allocator stays usable: a valid pool can still be added afterwards. */
     static _Alignas(16) unsigned char small[64 * 1024];
     ASSERT_NOT_NULL(mm_add_pool(alloc, small, sizeof(small)));
-    void* p = (mm_malloc)(alloc, 100);
+    void* p = mm_malloc(alloc, 100);
     ASSERT_NOT_NULL(p);
-    (mm_free)(alloc, p);
-    ASSERT((mm_validate)(alloc));
-    (mm_destroy)(alloc);
+    mm_free(alloc, p);
+    ASSERT(mm_validate(alloc));
+    mm_destroy(alloc);
     munmap(mem, bytes);
   }
   return 1;

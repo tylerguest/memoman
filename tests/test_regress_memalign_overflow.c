@@ -6,7 +6,6 @@
 ** to allocate must return NULL and leave the heap untouched.
 */
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 
 #include <stdint.h>
 
@@ -15,13 +14,13 @@
 static _Alignas(16) unsigned char arena[256 * 1024];
 static _Alignas(16) unsigned char arena2[256 * 1024];
 
-static int check_rejected(tlsf_t alloc, size_t align, size_t bytes) {
-  void* p = (mm_memalign)(alloc, align, bytes);
+static int check_rejected(mm_t alloc, size_t align, size_t bytes) {
+  void* p = mm_memalign(alloc, align, bytes);
   if (p) {
     printf("  mm_memalign(%zu, %zu) returned %p\n", align, bytes, p);
     return 0;
   }
-  if (!(mm_validate)(alloc)) {
+  if (!mm_validate(alloc)) {
     printf("  heap invalid after mm_memalign(%zu, %zu)\n", align, bytes);
     return 0;
   }
@@ -29,7 +28,7 @@ static int check_rejected(tlsf_t alloc, size_t align, size_t bytes) {
 }
 
 static int test_memalign_huge_sizes_rejected(void) {
-  tlsf_t alloc = mm_create_with_pool(arena, sizeof(arena));
+  mm_t alloc = mm_create_with_pool(arena, sizeof(arena));
   ASSERT_NOT_NULL(alloc);
   const size_t aligns[] = {ALIGNMENT, 2 * ALIGNMENT, 64, 4096, (size_t)1 << 20};
   const size_t sizes[] = {
@@ -42,23 +41,23 @@ static int test_memalign_huge_sizes_rejected(void) {
       ASSERT(check_rejected(alloc, aligns[a], sizes[s]));
 
   /* Heap still fully usable: the whole arena is one free block again. */
-  void* p = (mm_memalign)(alloc, 64, 1000);
+  void* p = mm_memalign(alloc, 64, 1000);
   ASSERT_NOT_NULL(p);
   ASSERT_EQ((uintptr_t)p % 64, 0);
-  (mm_free)(alloc, p);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, p);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
 /* Sizes that are only too large for this pool fail cleanly too (search failure, not overflow). */
 static int test_memalign_larger_than_pool(void) {
-  tlsf_t alloc = mm_create_with_pool(arena2, sizeof(arena2));
+  mm_t alloc = mm_create_with_pool(arena2, sizeof(arena2));
   ASSERT_NOT_NULL(alloc);
   ASSERT(check_rejected(alloc, 64, sizeof(arena2)));
   ASSERT(check_rejected(alloc, 64, mm_block_size_max()));
   ASSERT(check_rejected(alloc, 64, mm_block_size_max() - 64));
-  (mm_destroy)(alloc);
+  mm_destroy(alloc);
   return 1;
 }
 

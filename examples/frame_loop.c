@@ -55,12 +55,12 @@ static int check_bytes(const uint8_t* p, size_t n, uint8_t pat) {
 int main(void) {
   uint64_t rs = 0x2545F4914F6CDD1Dull;
   memset(arena, 0, sizeof(arena)); /* prefault: keep page faults out of the latency numbers */
-  tlsf_t mm = mm_create_with_pool(arena, sizeof(arena));
+  mm_t mm = mm_create_with_pool(arena, sizeof(arena));
   if (!mm) {
     printf("{\"example\":\"frame_loop\",\"error\":\"create_failed\"}\n");
     return 1;
   }
-  pool_t pool = mm_get_pool(mm);
+  mm_pool_t pool = mm_get_pool(mm);
 
   ex_lat_t lat_malloc, lat_free, lat_realloc, lat_memalign, lat_cleanup;
   ex_lat_init(&lat_malloc, 4000000);

@@ -1,21 +1,13 @@
 #include "test_framework.h"
-#include "memoman_test_internal.h"
-
-static inline size_t block_size(const tlsf_block_t* block) { return block->size & TLSF_SIZE_MASK; }
-static inline int block_is_free(const tlsf_block_t* block) { return (block->size & TLSF_BLOCK_FREE) != 0; }
-static inline int block_is_prev_free(const tlsf_block_t* block) { return (block->size & TLSF_PREV_FREE) != 0; }
-static inline tlsf_block_t* block_prev(const tlsf_block_t* block) {
-  return *((tlsf_block_t**)((char*)block - sizeof(tlsf_block_t*)));
-}
 
 static int test_basic_alignment(void) {
-  void* ptr1 = mm_malloc(1);
-  void* ptr2 = mm_malloc(7);
-  void* ptr3 = mm_malloc(8);
-  void* ptr4 = mm_malloc(9);
-  void* ptr5 = mm_malloc(13);
-  void* ptr6 = mm_malloc(16);
-  void* ptr7 = mm_malloc(17);
+  void* ptr1 = mm_malloc(test_heap, 1);
+  void* ptr2 = mm_malloc(test_heap, 7);
+  void* ptr3 = mm_malloc(test_heap, 8);
+  void* ptr4 = mm_malloc(test_heap, 9);
+  void* ptr5 = mm_malloc(test_heap, 13);
+  void* ptr6 = mm_malloc(test_heap, 16);
+  void* ptr7 = mm_malloc(test_heap, 17);
 
   ASSERT_EQ((uintptr_t)ptr1 % ALIGNMENT, 0);
   ASSERT_EQ((uintptr_t)ptr2 % ALIGNMENT, 0);
@@ -29,17 +21,17 @@ static int test_basic_alignment(void) {
 
 static int test_memalign_basic(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
 
-  void* p = (mm_memalign)(alloc, 64, 256);
+  void* p = mm_memalign(alloc, 64, 256);
   ASSERT_NOT_NULL(p);
   ASSERT_EQ((uintptr_t)p % 64, 0);
-  ASSERT_GE((mm_block_size)(p), 256u);
+  ASSERT_GE(mm_block_size(p), 256u);
 
-  (mm_free)(alloc, p);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, p);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
@@ -49,7 +41,7 @@ static int test_memalign_gap_adjusts_to_minimum(void) {
   size_t mem_bytes = 0;
 
   for (size_t offset = 0; offset < 64; offset += ALIGNMENT) {
-    uintptr_t pool_user = (uintptr_t)backing + offset + mm_size() + BLOCK_HEADER_OVERHEAD;
+    uintptr_t pool_user = (uintptr_t)backing + offset + mm_size() + sizeof(struct mm_pool) + BLOCK_HEADER_OVERHEAD;
     size_t gap = (64u - (pool_user & 63u)) & 63u;
     if (gap >= (BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE)) {
       mem = (void*)(backing + offset);
@@ -59,10 +51,10 @@ static int test_memalign_gap_adjusts_to_minimum(void) {
   }
   ASSERT_NOT_NULL(mem);
 
-  tlsf_t alloc = mm_create_with_pool(mem, mem_bytes);
+  mm_t alloc = mm_create_with_pool(mem, mem_bytes);
   ASSERT_NOT_NULL(alloc);
 
-  void* p = (mm_memalign)(alloc, 64, 128);
+  void* p = mm_memalign(alloc, 64, 128);
   ASSERT_NOT_NULL(p);
   ASSERT_EQ((uintptr_t)p % 64, 0);
 
@@ -74,9 +66,9 @@ static int test_memalign_gap_adjusts_to_minimum(void) {
   ASSERT(block_is_free(prev));
   ASSERT_GE(block_size(prev), (size_t)TLSF_MIN_BLOCK_SIZE);
 
-  (mm_free)(alloc, p);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, p);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
@@ -86,7 +78,7 @@ static int test_memalign_no_prefix_when_aligned(void) {
   size_t mem_bytes = 0;
 
   for (size_t offset = 0; offset < 64; offset += ALIGNMENT) {
-    uintptr_t pool_user = (uintptr_t)backing + offset + mm_size() + BLOCK_HEADER_OVERHEAD;
+    uintptr_t pool_user = (uintptr_t)backing + offset + mm_size() + sizeof(struct mm_pool) + BLOCK_HEADER_OVERHEAD;
     if ((pool_user % 16) == 0) {
       mem = (void*)(backing + offset);
       mem_bytes = sizeof(backing) - offset;
@@ -94,25 +86,25 @@ static int test_memalign_no_prefix_when_aligned(void) {
     }
   }
   ASSERT_NOT_NULL(mem);
-  tlsf_t alloc = mm_create_with_pool(mem, mem_bytes);
+  mm_t alloc = mm_create_with_pool(mem, mem_bytes);
   ASSERT_NOT_NULL(alloc);
 
-  void* p = (mm_memalign)(alloc, 16, 128);
+  void* p = mm_memalign(alloc, 16, 128);
   ASSERT_NOT_NULL(p);
   ASSERT_EQ((uintptr_t)p % 16, 0);
 
   tlsf_block_t* block = (tlsf_block_t*)((char*)p - BLOCK_HEADER_OVERHEAD);
   ASSERT(!block_is_prev_free(block));
 
-  (mm_free)(alloc, p);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, p);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
 static int test_memalign_stress_pattern(void) {
   uint8_t backing[128 * 1024] __attribute__((aligned(16)));
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
 
   const size_t aligns[] = {16, 32, 64, 128, 256, 512};
@@ -124,23 +116,23 @@ static int test_memalign_stress_pattern(void) {
   size_t idx = 0;
   for (size_t i = 0; i < align_count; i++) {
     for (size_t j = 0; j < size_count; j++) {
-      void* p = (mm_memalign)(alloc, aligns[i], sizes[j]);
+      void* p = mm_memalign(alloc, aligns[i], sizes[j]);
       ASSERT_NOT_NULL(p);
       ASSERT_EQ((uintptr_t)p % aligns[i], 0);
-      ASSERT_GE((mm_block_size)(p), sizes[j]);
+      ASSERT_GE(mm_block_size(p), sizes[j]);
 
       ptrs[idx++] = p;
       if (idx == (sizeof(ptrs) / sizeof(ptrs[0]))) {
-        for (size_t k = 0; k < idx; k++) (mm_free)(alloc, ptrs[k]);
-        ASSERT((mm_validate)(alloc));
+        for (size_t k = 0; k < idx; k++) mm_free(alloc, ptrs[k]);
+        ASSERT(mm_validate(alloc));
         idx = 0;
       }
     }
   }
 
-  for (size_t k = 0; k < idx; k++) (mm_free)(alloc, ptrs[k]);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  for (size_t k = 0; k < idx; k++) mm_free(alloc, ptrs[k]);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 

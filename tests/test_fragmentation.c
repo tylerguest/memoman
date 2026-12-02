@@ -1,5 +1,4 @@
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -13,17 +12,17 @@
  * - 100% = Free space is maximally fragmented into small pieces
  */
 static double calculate_fragmentation(void) {
-  if (!sys_allocator) return 0.0;
-  struct mm_allocator_t* ctrl = (struct mm_allocator_t*)sys_allocator;
+  if (!test_heap) return 0.0;
+  struct mm_allocator* ctrl = (struct mm_allocator*)test_heap;
 
   size_t total_free = 0;
   size_t largest_block = 0;
 
   /* Iterate through all free lists */
-  for (int fl = 0; fl < TLSF_FLI_MAX; fl++) {
+  for (int fl = 0; fl < FL_INDEX_COUNT; fl++) {
     if (!((ctrl->fl_bitmap & (1U << fl)))) continue;
 
-    for (int sl = 0; sl < TLSF_SLI_COUNT; sl++) {
+    for (int sl = 0; sl < SL_INDEX_COUNT; sl++) {
       tlsf_block_t* block = ctrl->blocks[fl][sl];
 
       while (block != NULL && block != &ctrl->block_null) {
@@ -47,13 +46,13 @@ static double calculate_fragmentation(void) {
 
 /* Helper: count number of free blocks */
 static int count_free_blocks(void) {
-  if (!sys_allocator) return 0;
-  struct mm_allocator_t* ctrl = (struct mm_allocator_t*)sys_allocator;
+  if (!test_heap) return 0;
+  struct mm_allocator* ctrl = (struct mm_allocator*)test_heap;
 
   int count = 0;
-  for (int fl = 0; fl < TLSF_FLI_MAX; fl++) {
+  for (int fl = 0; fl < FL_INDEX_COUNT; fl++) {
     if (!((ctrl->fl_bitmap & (1U << fl)))) continue;
-    for (int sl = 0; sl < TLSF_SLI_COUNT; sl++) {
+    for (int sl = 0; sl < SL_INDEX_COUNT; sl++) {
       tlsf_block_t* block = ctrl->blocks[fl][sl];
       while (block != NULL && block != &ctrl->block_null) {
         count++;
@@ -69,12 +68,12 @@ static int count_free_blocks(void) {
  * Test 1: No fragmentation - single allocation and free
  */
 static int test_no_fragmentation(void) {
-  mm_reset_allocator();
+  mm_reset(test_heap);
 
-  void* ptr = mm_malloc(1024);
+  void* ptr = mm_malloc(test_heap, 1024);
   ASSERT_NOT_NULL(ptr);
 
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
 
   double frag = calculate_fragmentation();
   int blocks = count_free_blocks();
@@ -91,20 +90,20 @@ static int test_no_fragmentation(void) {
  * to prevent coalescing
  */
 static int test_checkerboard_fragmentation(void) {
-  mm_reset_allocator();
+  mm_reset(test_heap);
 
   #define NUM_BLOCKS 100
   void* ptrs[NUM_BLOCKS];
 
   /* Allocate 100 small blocks */
   for (int i = 0; i < NUM_BLOCKS; i++) {
-    ptrs[i] = mm_malloc(64);
+    ptrs[i] = mm_malloc(test_heap, 64);
     ASSERT_NOT_NULL(ptrs[i]);
   }
 
   /* Free every other block (checkerboard pattern) */
   /* This creates 50 free blocks separated by 50 allocated blocks */
-  for (int i = 0; i < NUM_BLOCKS; i += 2) { mm_free(ptrs[i]); }
+  for (int i = 0; i < NUM_BLOCKS; i += 2) { mm_free(test_heap, ptrs[i]); }
 
   double frag = calculate_fragmentation();
   int free_blocks = count_free_blocks();
@@ -115,7 +114,7 @@ static int test_checkerboard_fragmentation(void) {
   ASSERT_GT(free_blocks, 1);
 
   /* Free remaining blocks */
-  for (int i = 1; i < NUM_BLOCKS; i += 2) { mm_free(ptrs[i]); }
+  for (int i = 1; i < NUM_BLOCKS; i += 2) { mm_free(test_heap, ptrs[i]); }
 
   /* After freeing everything, coalescing should reduce fragmentation */
   frag = calculate_fragmentation();
@@ -131,7 +130,7 @@ static int test_checkerboard_fragmentation(void) {
  * Allocate alternating blokcs to prevent any coalescing
  */
 static int test_extreme_fragmentation(void) {
-  mm_reset_allocator();
+  mm_reset(test_heap);
 
   #define NUM_EXTREME 100000
   void* small_ptrs[NUM_EXTREME];
@@ -139,14 +138,14 @@ static int test_extreme_fragmentation(void) {
 
   /* Allocate alternating small and guard blocks */
   for (int i = 0; i < NUM_EXTREME; i++) { 
-    small_ptrs[i] = mm_malloc(32);
-    guard_ptrs[i] = mm_malloc(32);
+    small_ptrs[i] = mm_malloc(test_heap, 32);
+    guard_ptrs[i] = mm_malloc(test_heap, 32);
     ASSERT_NOT_NULL(small_ptrs[i]);
     ASSERT_NOT_NULL(guard_ptrs[i]); 
   }
   
   /* Free only the small blocks, guards prevent coalescing */
-  for (int i = 0; i < NUM_EXTREME; i++) { mm_free(small_ptrs[i]); }
+  for (int i = 0; i < NUM_EXTREME; i++) { mm_free(test_heap, small_ptrs[i]); }
 
   double frag = calculate_fragmentation();
   int free_blocks = count_free_blocks();
@@ -156,7 +155,7 @@ static int test_extreme_fragmentation(void) {
   ASSERT_GT(free_blocks, 50);
 
   /* Cleanup guards to allow coalescing */
-  for (int i = 0; i < NUM_EXTREME; i++) { mm_free(guard_ptrs[i]); }
+  for (int i = 0; i < NUM_EXTREME; i++) { mm_free(test_heap, guard_ptrs[i]); }
 
   frag = calculate_fragmentation();
   free_blocks = count_free_blocks();

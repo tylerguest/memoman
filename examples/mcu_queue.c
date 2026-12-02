@@ -47,7 +47,7 @@ static size_t packet_size(uint64_t* rs) {
 /* Largest single allocation a fresh heap can satisfy. */
 static size_t usable_bytes(void) {
   static uint8_t probe_arena[ARENA_BYTES] __attribute__((aligned(16)));
-  tlsf_t mm = mm_create_with_pool(probe_arena, sizeof(probe_arena));
+  mm_t mm = mm_create_with_pool(probe_arena, sizeof(probe_arena));
   if (!mm) return 0;
   size_t lo = 0, hi = ARENA_BYTES;
   while (lo < hi) {
@@ -69,12 +69,12 @@ int main(void) {
   size_t usable = usable_bytes();
 
   memset(arena, 0, sizeof(arena)); /* prefault: keep page faults out of the latency numbers */
-  tlsf_t mm = mm_create_with_pool(arena, sizeof(arena));
+  mm_t mm = mm_create_with_pool(arena, sizeof(arena));
   if (!mm) {
     printf("{\"example\":\"mcu_queue\",\"error\":\"create_failed\",\"control_bytes\":%zu}\n", mm_size());
     return 1;
   }
-  pool_t pool = mm_get_pool(mm);
+  mm_pool_t pool = mm_get_pool(mm);
 
   ex_lat_t lat_malloc, lat_free;
   ex_lat_init(&lat_malloc, OPS);

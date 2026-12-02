@@ -1,5 +1,4 @@
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 #include <stddef.h>
 
 /* Helper to access block fields */
@@ -8,10 +7,10 @@ static inline tlsf_block_t* user_to_block_helper(void* ptr) {
 }
 
 static int test_overhead_reduction(void) {
-  TEST_RESET();
+  mm_reset(test_heap);
   
   /* Allocate a small block */
-  void* ptr = mm_malloc(32);
+  void* ptr = mm_malloc(test_heap, 32);
   ASSERT_NOT_NULL(ptr);
   
   tlsf_block_t* block = user_to_block_helper(ptr);
@@ -25,28 +24,26 @@ static int test_overhead_reduction(void) {
   
   ASSERT_EQ(overhead, expected);
   
-#ifndef DEBUG_OUTPUT
   /* Sanity check specific value for 64-bit to ensure we actually changed the layout */
   if (sizeof(void*) == 8) {
       /* 8 bytes size */
       ASSERT_EQ(overhead, 8);
   }
-#endif
 
   /* Verify we are actually looking at a block header by checking the size field */
   size_t size = block->size & TLSF_SIZE_MASK;
   ASSERT_GE(size, 32);
   ASSERT_EQ(block->size & TLSF_BLOCK_FREE, 0);
   
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
   return 1;
 }
 
 static int test_data_overlap(void) {
-  TEST_RESET();
+  mm_reset(test_heap);
   
   /* Allocate block */
-  void* ptr = mm_malloc(64);
+  void* ptr = mm_malloc(test_heap, 64);
   ASSERT_NOT_NULL(ptr);
   
   tlsf_block_t* block = user_to_block_helper(ptr);
@@ -69,7 +66,7 @@ static int test_data_overlap(void) {
   ASSERT_GE(size, 64);
   ASSERT_EQ(block->size & TLSF_BLOCK_FREE, 0);
   
-  mm_free(ptr);
+  mm_free(test_heap, ptr);
   return 1;
 }
 

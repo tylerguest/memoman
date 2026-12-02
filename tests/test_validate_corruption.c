@@ -12,18 +12,17 @@
 ** forge free blocks ("fakes") inside A's payload, which the walk never visits.
 */
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 
 #include <stdint.h>
 
-static _Alignas(16) unsigned char control_mem[sizeof(mm_allocator_t)];
+static _Alignas(16) unsigned char control_mem[sizeof(struct mm_allocator)];
 static _Alignas(16) unsigned char pool_mem[4096];
-static _Alignas(16) unsigned char control_saved[sizeof(mm_allocator_t)];
+static _Alignas(16) unsigned char control_saved[sizeof(struct mm_allocator)];
 static _Alignas(16) unsigned char pool_saved[sizeof(pool_mem)];
 static _Alignas(16) unsigned char outside[256]; /* not part of any pool */
 
-static mm_allocator_t* ctrl;
-static pool_t pool;
+static mm_t ctrl;
+static mm_pool_t pool;
 static tlsf_block_t *A, *B, *C, *D, *E, *T, *EPI;
 static unsigned char* a_payload;
 
@@ -34,7 +33,7 @@ static tlsf_block_t* bnext(tlsf_block_t* b) { return (tlsf_block_t*)((char*)b + 
 static tlsf_block_t** prev_slot(tlsf_block_t* b) { return (tlsf_block_t**)((char*)b - sizeof(tlsf_block_t*)); }
 static tlsf_block_t* sentinel(void) { return &ctrl->block_null; }
 
-static void bucket(size_t size, int* fl, int* sl) { mm_get_mapping_indices(size, fl, sl); }
+static void bucket(size_t size, int* fl, int* sl) { mapping_insert(size, fl, sl); }
 
 static void list_push(tlsf_block_t* f, int fl, int sl) {
   tlsf_block_t* head = ctrl->blocks[fl][sl];
@@ -69,25 +68,25 @@ static tlsf_block_t* forge(unsigned char* at, size_t size) {
 }
 
 static int build(void) {
-  ctrl = (mm_allocator_t*)mm_create(control_mem);
+  ctrl = mm_create(control_mem);
   if (!ctrl) return 0;
-  pool = mm_add_pool((tlsf_t)ctrl, pool_mem, sizeof(pool_mem));
+  pool = mm_add_pool(ctrl, pool_mem, sizeof(pool_mem));
   if (!pool) return 0;
-  void* a = (mm_malloc)((tlsf_t)ctrl, 256);
-  void* b = (mm_malloc)((tlsf_t)ctrl, 64);
-  void* c = (mm_malloc)((tlsf_t)ctrl, 64);
-  void* d = (mm_malloc)((tlsf_t)ctrl, 64);
-  void* e = (mm_malloc)((tlsf_t)ctrl, 64);
+  void* a = mm_malloc(ctrl, 256);
+  void* b = mm_malloc(ctrl, 64);
+  void* c = mm_malloc(ctrl, 64);
+  void* d = mm_malloc(ctrl, 64);
+  void* e = mm_malloc(ctrl, 64);
   if (!a || !b || !c || !d || !e) return 0;
-  (mm_free)((tlsf_t)ctrl, b);
-  (mm_free)((tlsf_t)ctrl, d);
+  mm_free(ctrl, b);
+  mm_free(ctrl, d);
   A = blk(a), B = blk(b), C = blk(c), D = blk(d), E = blk(e);
   T = bnext(E);
   EPI = bnext(T);
   a_payload = (unsigned char*)a;
   if (bnext(A) != B || bnext(B) != C || bnext(C) != D || bnext(D) != E) return 0;
   if (!(T->size & TLSF_BLOCK_FREE) || bsize(EPI) != 0) return 0;
-  if (!(mm_validate)((tlsf_t)ctrl)) return 0;
+  if (!mm_validate(ctrl)) return 0;
   memcpy(control_saved, control_mem, sizeof(control_mem));
   memcpy(pool_saved, pool_mem, sizeof(pool_mem));
   return 1;
@@ -259,7 +258,7 @@ static const corruption_t CASES[] = {
 
 static int test_baseline_valid(void) {
   ASSERT(build());
-  ASSERT((mm_validate)((tlsf_t)ctrl));
+  ASSERT(mm_validate(ctrl));
   ASSERT(mm_validate_pool(pool));
   return 1;
 }
@@ -270,12 +269,12 @@ static int test_each_corruption_detected(void) {
     const corruption_t* c = &CASES[i];
     restore();
     c->corrupt();
-    if ((mm_validate)((tlsf_t)ctrl)) {
+    if (mm_validate(ctrl)) {
       printf("  not detected: %s\n", c->name);
       ok = 0;
     }
     restore();
-    if (!(mm_validate)((tlsf_t)ctrl)) {
+    if (!mm_validate(ctrl)) {
       printf("  snapshot restore failed after: %s\n", c->name);
       return 0;
     }
@@ -285,7 +284,7 @@ static int test_each_corruption_detected(void) {
 
 static int test_cleanup(void) {
   restore();
-  (mm_destroy)((tlsf_t)ctrl);
+  mm_destroy(ctrl);
   return 1;
 }
 

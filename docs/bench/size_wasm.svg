@@ -29,9 +29,9 @@
 <rect x='170' y='143' width='201.5' height='26' fill='#a39282'/>
 <text x='158' y='161.0' font-size='14' fill='#1d1d1f' text-anchor='end'>Conte TLSF</text>
 <text x='379.5' y='161.0' font-size='14' fill='#1d1d1f'>2879</text>
-<rect x='170' y='183' width='232.3' height='26' fill='#8a4b72'/>
+<rect x='170' y='183' width='215.4' height='26' fill='#8a4b72'/>
 <text x='158' y='201.0' font-size='14' fill='#1d1d1f' text-anchor='end' font-weight='700'>memoman</text>
-<text x='410.3' y='201.0' font-size='14' fill='#1d1d1f'>3319</text>
+<text x='393.4' y='201.0' font-size='14' fill='#1d1d1f'>3077</text>
 <rect x='170' y='223' width='748.6' height='26' fill='#a39282'/>
 <text x='158' y='241.0' font-size='14' fill='#1d1d1f' text-anchor='end'>dlmalloc</text>
 <text x='926.6' y='241.0' font-size='14' fill='#1d1d1f'>10694</text>

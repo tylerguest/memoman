@@ -1,16 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-#define _GNU_SOURCE
-
-#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-#if defined(DEBUG_OUTPUT)
-#include <stdio.h>
-#endif
-
-#include "memoman_internal.h"
+#include "memoman.h"
 
 /*
 ** memoman
@@ -20,37 +13,101 @@
 ** - No OS allocation APIs in core (caller provides memory pools).
 ** - Free-list pointers live in the user payload when a block is free.
 **
-** Layout, flags and mapping constants are in memoman_internal.h.
+** The tests compile this file into their own translation unit (tests/test_framework.h), so they see these
+** definitions directly and there is one copy of the layout.
 */
+
+/* C99-compatible compile-time assertions. */
+#define MM_STATIC_ASSERT(cond, name) typedef char mm_static_assert_##name[(cond) ? 1 : -1]
+
+/*
+** Block Layout (TLSF 3.1 semantics)
+**
+** A block pointer addresses the size word of the current block. The previous
+** block pointer (prev_phys) is stored immediately before the size word, inside
+** the previous block's payload.
+**
+** Used block:
+**   [prev_phys (footer of previous)] [ size|flags ] [ user payload ... ]
+**
+** Free block:
+**   [prev_phys] [ size|flags ] [ next_free ] [ prev_free ] [ payload slack ]
+*/
+
+typedef struct tlsf_block_t {
+  size_t size; /* LSBs used for flags (TLSF_BLOCK_FREE, TLSF_PREV_FREE) */
+  struct tlsf_block_t* next_free;
+  struct tlsf_block_t* prev_free;
+} tlsf_block_t;
+
+/*
+** Pools. Each pool starts with this header, which links it into its allocator's list, so the allocator can
+** enumerate its pools with no global state and no cap. The pool handle (`mm_pool_t`) points at the header.
+**
+**   [ next | end ] [ first block ... ] [ epilogue: size 0, used ]
+*/
+struct mm_pool {
+  mm_pool_t next;
+  char* end; /* one past the pool's last byte */
+};
+
+/* The block header exposed to used blocks is a single size word. */
+#define BLOCK_HEADER_OVERHEAD sizeof(size_t)
+#define BLOCK_START_OFFSET BLOCK_HEADER_OVERHEAD
+
+/* Flags stored in the size word. */
+#define TLSF_BLOCK_FREE   (size_t)1
+#define TLSF_PREV_FREE    (size_t)2
+#define TLSF_SIZE_MASK    (~(TLSF_BLOCK_FREE | TLSF_PREV_FREE))
+
+/* Default alignment (TLSF uses ALIGN_SIZE; we key off size_t). */
+#define ALIGNMENT         sizeof(size_t)
+
+/* Derived minimum payload required for a free block (TLSF 3.1 semantics):
+** - `next_free`/`prev_free` stored at payload start (2 pointers).
+** - Next block's `prev_phys` stored at payload end (1 pointer).
+*/
+#define MM_FREELIST_LINKS_BYTES (2 * sizeof(void*))
+#define MM_PREV_PHYS_FOOTER_BYTES (sizeof(void*))
+#define MM_MIN_FREE_PAYLOAD_BYTES (MM_FREELIST_LINKS_BYTES + MM_PREV_PHYS_FOOTER_BYTES)
+#define TLSF_MIN_BLOCK_SIZE ((MM_MIN_FREE_PAYLOAD_BYTES + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1))
+
+/* What a pool spends on itself: its header, the first block's size word and the epilogue. */
+#define POOL_OVERHEAD (sizeof(struct mm_pool) + 2 * BLOCK_HEADER_OVERHEAD)
+
+/* TLSF-style mapping configuration (defaults match TLSF 3.1). */
+#define SL_INDEX_COUNT_LOG2 5
+#define SL_INDEX_COUNT (1 << SL_INDEX_COUNT_LOG2)
+#if UINTPTR_MAX > 0xffffffffu
+#define FL_INDEX_MAX 32
+#else
+#define FL_INDEX_MAX 30
+#endif
+#define MM_ALIGN_SHIFT \
+  ((ALIGNMENT == 1) ? 0 : (ALIGNMENT == 2) ? 1 : (ALIGNMENT == 4) ? 2 : \
+   (ALIGNMENT == 8) ? 3 : (ALIGNMENT == 16) ? 4 : (ALIGNMENT == 32) ? 5 : -1)
+#define FL_INDEX_SHIFT (SL_INDEX_COUNT_LOG2 + MM_ALIGN_SHIFT)
+#define FL_INDEX_COUNT (FL_INDEX_MAX - FL_INDEX_SHIFT + 1)
+
+struct mm_allocator {
+  tlsf_block_t block_null;
+  unsigned int fl_bitmap;
+  unsigned int sl_bitmap[FL_INDEX_COUNT];
+  tlsf_block_t* blocks[FL_INDEX_COUNT][SL_INDEX_COUNT];
+  size_t total_pool_size;
+  mm_pool_t pools; /* in the order they were added */
+};
+
+static inline tlsf_block_t* pool_first_block(mm_pool_t pool) {
+  return (tlsf_block_t*)((char*)pool + sizeof(struct mm_pool));
+}
+
+static inline tlsf_block_t* pool_epilogue(mm_pool_t pool) {
+  return (tlsf_block_t*)(pool->end - BLOCK_HEADER_OVERHEAD);
+}
 
 static const size_t SMALL_BLOCK_SIZE = (size_t)1 << FL_INDEX_SHIFT;
 static const size_t BLOCK_SIZE_MAX = (size_t)1 << FL_INDEX_MAX;
-
-static mm_pool_desc_t* g_pool_list = NULL;
-
-static void pool_registry_add(mm_pool_desc_t* desc) {
-  if (!desc) return;
-  desc->prev_global = NULL;
-  desc->next_global = g_pool_list;
-  if (g_pool_list) g_pool_list->prev_global = desc;
-  g_pool_list = desc;
-}
-
-static void pool_registry_remove(mm_pool_desc_t* desc) {
-  if (!desc) return;
-  if (desc->prev_global) desc->prev_global->next_global = desc->next_global;
-  else if (g_pool_list == desc) g_pool_list = desc->next_global;
-  if (desc->next_global) desc->next_global->prev_global = desc->prev_global;
-  desc->next_global = NULL;
-  desc->prev_global = NULL;
-}
-
-static mm_pool_desc_t* pool_desc_from_global(pool_t pool) {
-  for (mm_pool_desc_t* desc = g_pool_list; desc; desc = desc->next_global) {
-    if (pool == (pool_t)desc->start) return desc;
-  }
-  return NULL;
-}
 
 /* Compile-time invariants. */
 MM_STATIC_ASSERT((ALIGNMENT & (ALIGNMENT - 1)) == 0, alignment_power_of_two);
@@ -65,6 +122,7 @@ MM_STATIC_ASSERT(TLSF_MIN_BLOCK_SIZE >= (2 * sizeof(void*)), min_block_has_freel
 MM_STATIC_ASSERT(TLSF_MIN_BLOCK_SIZE >= (3 * sizeof(void*)), min_block_has_prev_footer);
 MM_STATIC_ASSERT(SL_INDEX_COUNT <= (sizeof(unsigned int) * 8), sl_bitmap_fits_uint);
 MM_STATIC_ASSERT(FL_INDEX_COUNT <= (sizeof(unsigned int) * 8), fl_bitmap_fits_uint);
+MM_STATIC_ASSERT((sizeof(struct mm_pool) % ALIGNMENT) == 0, pool_header_keeps_alignment);
 
 static inline size_t align_size(size_t size) {
   return (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
@@ -164,7 +222,7 @@ static inline void mapping_search(size_t size, int* fli, int* sli) {
   mapping_insert(size, fli, sli);
 }
 
-static inline tlsf_block_t* search_suitable_block(mm_allocator_t* ctrl, size_t size, int* fli, int* sli) {
+static inline tlsf_block_t* search_suitable_block(mm_t ctrl, size_t size, int* fli, int* sli) {
   mapping_search(size, fli, sli);
 
   int fl = *fli;
@@ -191,7 +249,7 @@ static inline tlsf_block_t* search_suitable_block(mm_allocator_t* ctrl, size_t s
 /*
 ** Free list operations.
 */
-static void remove_free_block_direct(mm_allocator_t* ctrl, tlsf_block_t* block, int fl, int sl) {
+static void remove_free_block_direct(mm_t ctrl, tlsf_block_t* block, int fl, int sl) {
   tlsf_block_t* prev = block->prev_free;
   tlsf_block_t* next = block->next_free;
 
@@ -211,13 +269,13 @@ static void remove_free_block_direct(mm_allocator_t* ctrl, tlsf_block_t* block, 
   }
 }
 
-static void remove_free_block(mm_allocator_t* ctrl, tlsf_block_t* block) {
+static void remove_free_block(mm_t ctrl, tlsf_block_t* block) {
   int fl, sl;
   mapping_insert(block_size(block), &fl, &sl);
   remove_free_block_direct(ctrl, block, fl, sl);
 }
 
-static void insert_free_block(mm_allocator_t* ctrl, tlsf_block_t* block) {
+static void insert_free_block(mm_t ctrl, tlsf_block_t* block) {
   int fl, sl;
   mapping_insert(block_size(block), &fl, &sl);
 
@@ -243,65 +301,7 @@ static inline tlsf_block_t* user_to_block(void* ptr) {
   return (tlsf_block_t*)((char*)ptr - BLOCK_START_OFFSET);
 }
 
-static inline void copy_realloc_payload(void* dst, const void* src, size_t bytes) {
-  switch (bytes) {
-    case 24u: __builtin_memcpy(dst, src, 24u); return;
-    case 32u: __builtin_memcpy(dst, src, 32u); return;
-    case 40u: __builtin_memcpy(dst, src, 40u); return;
-    case 48u: __builtin_memcpy(dst, src, 48u); return;
-    case 64u: __builtin_memcpy(dst, src, 64u); return;
-    case 128u: __builtin_memcpy(dst, src, 128u); return;
-    case 256u: __builtin_memcpy(dst, src, 256u); return;
-    case 512u: __builtin_memcpy(dst, src, 512u); return;
-    default: memcpy(dst, src, bytes); return;
-  }
-}
 
-
-/*
-** Pool handle helpers.
-*/
-static mm_pool_desc_t* pool_desc_from_handle(mm_allocator_t* ctrl, pool_t pool) {
-  if (!ctrl || !pool) return NULL;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    mm_pool_desc_t* desc = &ctrl->pools[i];
-    if (!desc->active) continue;
-    if (pool == (pool_t)desc->start) return desc;
-  }
-  return NULL;
-}
-
-static mm_pool_desc_t* pool_desc_for_block(mm_allocator_t* ctrl, const tlsf_block_t* block) {
-  if (!ctrl || !block) return NULL;
-  uintptr_t addr = (uintptr_t)block;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    mm_pool_desc_t* p = &ctrl->pools[i];
-    if (!p->active) continue;
-    if (addr >= (uintptr_t)p->start && addr < (uintptr_t)p->end) return p;
-  }
-  return NULL;
-}
-
-
-void mm_get_mapping_indices(size_t size, int* fl, int* sl) {
-  mapping_insert(size, fl, sl);
-}
-
-void mm_get_mapping_search_indices(size_t size, int* fl, int* sl) {
-  mapping_search(size, fl, sl);
-}
-
-static inline tlsf_block_t* block_next_safe(mm_allocator_t* ctrl, tlsf_block_t* block) {
-
-  size_t sz = block_size(block);
-  if (sz == 0) return NULL; /* epilogue */
-  if (sz > SIZE_MAX - BLOCK_HEADER_OVERHEAD) return NULL;
-
-  tlsf_block_t* next = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-  /* With discontiguous pools, rely on the size-0 epilogue to stop iteration. */
-  (void)ctrl;
-  return next;
-}
 
 static inline tlsf_block_t* block_next(tlsf_block_t* block) {
   return (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + block_size(block));
@@ -320,21 +320,20 @@ static inline tlsf_block_t* block_absorb(tlsf_block_t* block, tlsf_block_t* next
   return block;
 }
 
-static void control_construct(mm_allocator_t* allocator) {
-  allocator->block_null.next_free = &allocator->block_null;
-  allocator->block_null.prev_free = &allocator->block_null;
+static void control_construct(mm_t ctrl) {
+  ctrl->block_null.next_free = &ctrl->block_null;
+  ctrl->block_null.prev_free = &ctrl->block_null;
 
-  allocator->fl_bitmap = 0;
-  memset(allocator->sl_bitmap, 0, sizeof(allocator->sl_bitmap));
+  ctrl->fl_bitmap = 0;
+  memset(ctrl->sl_bitmap, 0, sizeof(ctrl->sl_bitmap));
   for (int fl = 0; fl < FL_INDEX_COUNT; fl++) {
     for (int sl = 0; sl < SL_INDEX_COUNT; sl++) {
-      allocator->blocks[fl][sl] = &allocator->block_null;
+      ctrl->blocks[fl][sl] = &ctrl->block_null;
     }
   }
 }
 
-static inline void block_mark_as_free(mm_allocator_t* ctrl, tlsf_block_t* block) {
-  (void)ctrl;
+static inline void block_mark_as_free(tlsf_block_t* block) {
   tlsf_block_t* next = block_link_next(block);
   block_set_prev_free(next);
   block_set_free(block);
@@ -350,8 +349,7 @@ static inline int block_can_split(tlsf_block_t* block, size_t size) {
   return block_size(block) >= size + BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE;
 }
 
-static inline tlsf_block_t* split_block(mm_allocator_t* ctrl, tlsf_block_t* block, size_t size) {
-  (void)ctrl;
+static inline tlsf_block_t* split_block(tlsf_block_t* block, size_t size) {
   if (!block_can_split(block, size)) return NULL;
 
   size_t block_total_size = block_size(block);
@@ -368,7 +366,7 @@ static inline tlsf_block_t* split_block(mm_allocator_t* ctrl, tlsf_block_t* bloc
   return remainder;
 }
 
-static inline tlsf_block_t* block_merge_prev(mm_allocator_t* ctrl, tlsf_block_t* block) {
+static inline tlsf_block_t* block_merge_prev(mm_t ctrl, tlsf_block_t* block) {
   if (block_is_prev_free(block)) {
     tlsf_block_t* prev = block_prev(block);
     remove_free_block(ctrl, prev);
@@ -377,7 +375,7 @@ static inline tlsf_block_t* block_merge_prev(mm_allocator_t* ctrl, tlsf_block_t*
   return block;
 }
 
-static inline tlsf_block_t* block_merge_next(mm_allocator_t* ctrl, tlsf_block_t* block) {
+static inline tlsf_block_t* block_merge_next(mm_t ctrl, tlsf_block_t* block) {
   tlsf_block_t* next = block_next(block);
   if (block_is_free(next)) {
     remove_free_block(ctrl, next);
@@ -386,22 +384,22 @@ static inline tlsf_block_t* block_merge_next(mm_allocator_t* ctrl, tlsf_block_t*
   return block;
 }
 
-static void block_trim_free(mm_allocator_t* ctrl, tlsf_block_t* block, size_t size) {
+static void block_trim_free(mm_t ctrl, tlsf_block_t* block, size_t size) {
   if (block_can_split(block, size)) {
-    tlsf_block_t* remainder = split_block(ctrl, block, size);
+    tlsf_block_t* remainder = split_block(block, size);
     insert_free_block(ctrl, remainder);
   }
 }
 
-static void block_trim_used(mm_allocator_t* ctrl, tlsf_block_t* block, size_t size) {
+static void block_trim_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
   if (block_can_split(block, size)) {
-    tlsf_block_t* remainder = split_block(ctrl, block, size);
+    tlsf_block_t* remainder = split_block(block, size);
     remainder = block_merge_next(ctrl, remainder);
     insert_free_block(ctrl, remainder);
   }
 }
 
-static tlsf_block_t* block_locate_free(mm_allocator_t* ctrl, size_t size) {
+static tlsf_block_t* block_locate_free(mm_t ctrl, size_t size) {
   int fl, sl;
   tlsf_block_t* block = search_suitable_block(ctrl, size, &fl, &sl);
   if (block) {
@@ -410,7 +408,7 @@ static tlsf_block_t* block_locate_free(mm_allocator_t* ctrl, size_t size) {
   return block;
 }
 
-static void* block_prepare_used(mm_allocator_t* ctrl, tlsf_block_t* block, size_t size) {
+static void* block_prepare_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
   if (block) {
     block_trim_free(ctrl, block, size);
     block_mark_as_used(block);
@@ -419,494 +417,184 @@ static void* block_prepare_used(mm_allocator_t* ctrl, tlsf_block_t* block, size_
   return NULL;
 }
 
-static int pool_all_blocks_free(const mm_pool_desc_t* desc) {
-  if (!desc || !desc->active) return 0;
+/* Makes the whole pool one free block, followed by the epilogue (size 0, used). */
+static void pool_init_blocks(mm_t ctrl, mm_pool_t pool) {
+  tlsf_block_t* block = pool_first_block(pool);
+  tlsf_block_t* epilogue = pool_epilogue(pool);
+  /* The first block's prev-phys slot is the header's last word; it is never read, as the block is prev-used. */
+  block->size = (size_t)((char*)epilogue - (char*)block - BLOCK_HEADER_OVERHEAD) | TLSF_BLOCK_FREE;
+  epilogue->size = TLSF_PREV_FREE;
+  block_set_prev(epilogue, block);
+  insert_free_block(ctrl, block);
+}
 
-  tlsf_block_t* block = (tlsf_block_t*)desc->start;
-  tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
-  size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
-
-  for (size_t i = 0; i < max_steps; i++) {
-    size_t sz = block_size(block);
-    if (sz == 0) return (uintptr_t)block == (uintptr_t)epilogue;
-    if (!block_is_free(block)) return 0;
-
-    block = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-    if ((uintptr_t)block > (uintptr_t)epilogue) return 0;
-  }
-
-  return 0;
+/* mm_validate compares the free blocks found by walking the pools with those in the free lists: same count
+** and same sum of these mixed addresses (an order-independent hash of the set). */
+static inline uintptr_t addr_mix(const void* p) {
+  uintptr_t x = (uintptr_t)p * (uintptr_t)0x9E3779B97F4A7C15ull;
+  return x ^ (x >> 16);
 }
 
 /*
-** Validation.
-**
-** Validation is allowed to be O(n) in block count; it is not used on the hot path in release builds.
+** Validation: O(blocks) time and O(1) stack. Diagnostic only; never on the hot path.
 */
-
-int mm_validate(tlsf_t tlsf) {
-  mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
+int mm_validate(mm_t ctrl) {
   if (!ctrl) return 0;
 
-#define CHECK(cond, msg) do { \
-  if (!(cond)) { \
-    return 0; \
-  } \
-} while (0)
-
-  /* 1. Per-pool physical validation. */
-  size_t pools_bytes = 0;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    if (!ctrl->pools[i].active) continue;
-    pools_bytes += ctrl->pools[i].bytes;
-    CHECK(mm_validate_pool((pool_t)ctrl->pools[i].start), "Pool validation failed");
-  }
-  CHECK(pools_bytes == ctrl->total_pool_size, "total_pool_size does not match sum of pools");
-
-  /*
-  ** 2. Physical walk: collect free-block counts per bucket.
-  ** This is O(n) in block count and avoids per-block list searches (which can be O(n^2)).
-  */
-  size_t phys_counts[TLSF_FLI_MAX][TLSF_SLI_COUNT];
-  memset(phys_counts, 0, sizeof(phys_counts));
-
-  size_t phys_free_blocks = 0;
-  size_t phys_free_bytes = 0;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    mm_pool_desc_t* desc = &ctrl->pools[i];
-    if (!desc->active) continue;
-
-    tlsf_block_t* block = (tlsf_block_t*)desc->start;
-    tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
-
-    size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
-    for (size_t step = 0; step < max_steps; step++) {
-      size_t sz = block_size(block);
-      if (sz == 0) break;
-
-      if (block_is_free(block)) {
-        int fl = 0, sl = 0;
-        mapping_insert(sz, &fl, &sl);
-        CHECK(fl >= 0 && fl < TLSF_FLI_MAX, "Free block FL index out of range");
-        CHECK(sl >= 0 && sl < TLSF_SLI_COUNT, "Free block SL index out of range");
-        phys_counts[fl][sl]++;
-        phys_free_blocks++;
-        phys_free_bytes += sz;
-      }
-
-      tlsf_block_t* next = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-      CHECK((uintptr_t)next <= (uintptr_t)epilogue, "Physical walk stepped past epilogue");
-      block = next;
+  /* 1. Pools, physically. Their bytes can't exceed the total, so a cycle in the list fails too. */
+  size_t pool_bytes = 0, phys_blocks = 0;
+  uintptr_t phys_hash = 0;
+  for (mm_pool_t pool = ctrl->pools; pool; pool = pool->next) {
+    if (!mm_validate_pool(pool)) return 0;
+    pool_bytes += (size_t)(pool->end - (char*)pool);
+    if (pool_bytes > ctrl->total_pool_size) return 0;
+    for (tlsf_block_t* b = pool_first_block(pool); b != pool_epilogue(pool); b = block_next(b)) {
+      if (!block_is_free(b)) continue;
+      phys_blocks++;
+      phys_hash += addr_mix(b);
     }
   }
+  if (pool_bytes != ctrl->total_pool_size) return 0;
 
-  /* 3. Bitmap structure consistency. */
-  {
-    const unsigned int fl_mask = (TLSF_FLI_MAX >= (int)(sizeof(unsigned int) * 8))
-      ? ~0u
-      : ((1u << TLSF_FLI_MAX) - 1u);
-    CHECK((ctrl->fl_bitmap & ~fl_mask) == 0, "FL bitmap has out-of-range bits");
+  /* 2. Bitmaps: no bits past the tables, and a first-level bit exactly where a second-level map is nonzero. */
+  if (ctrl->fl_bitmap >> (FL_INDEX_COUNT - 1) >> 1) return 0;
+  for (int fl = 0; fl < FL_INDEX_COUNT; fl++) {
+    if (ctrl->sl_bitmap[fl] >> (SL_INDEX_COUNT - 1) >> 1) return 0;
+    if (!ctrl->sl_bitmap[fl] != !(ctrl->fl_bitmap & (1u << fl))) return 0;
+  }
 
-    const unsigned int sl_mask = (TLSF_SLI_COUNT >= (int)(sizeof(unsigned int) * 8))
-      ? ~0u
-      : ((1u << TLSF_SLI_COUNT) - 1u);
-
-    for (int fl = 0; fl < TLSF_FLI_MAX; fl++) {
-      CHECK((ctrl->sl_bitmap[fl] & ~sl_mask) == 0, "SL bitmap has out-of-range bits");
-      if (ctrl->sl_bitmap[fl]) {
-        CHECK((ctrl->fl_bitmap & (1u << fl)) != 0, "FL bitmap cleared but SL bitmap nonzero");
-      } else {
-        CHECK((ctrl->fl_bitmap & (1u << fl)) == 0, "FL bitmap set but SL bitmap zero");
+  /* 3. Free lists: a bitmap bit exactly for each non-empty list, doubly linked, each node in its size class's
+  ** bucket. Matching the physical free blocks (count and hash) makes every node one that step 1 checked. */
+  const size_t max_list_nodes = ctrl->total_pool_size / TLSF_MIN_BLOCK_SIZE;
+  const tlsf_block_t* sentinel = &ctrl->block_null;
+  size_t list_blocks = 0;
+  uintptr_t list_hash = 0;
+  for (int fl = 0; fl < FL_INDEX_COUNT; fl++) {
+    for (int sl = 0; sl < SL_INDEX_COUNT; sl++) {
+      const int has_bit = (ctrl->sl_bitmap[fl] >> sl) & 1;
+      if (has_bit != (ctrl->blocks[fl][sl] != sentinel)) return 0;
+      const tlsf_block_t* list_prev = sentinel;
+      for (tlsf_block_t* b = ctrl->blocks[fl][sl]; b != sentinel; list_prev = b, b = b->next_free) {
+        if (!b || ++list_blocks > max_list_nodes || b->prev_free != list_prev) return 0;
+        int mfl, msl;
+        mapping_insert(block_size(b), &mfl, &msl);
+        if (mfl != fl || msl != sl) return 0;
+        list_hash += addr_mix(b);
       }
     }
   }
-
-  /* 4. Logical free list walk (collect free-block counts per bucket). */
-  const size_t max_list_nodes = (ctrl->total_pool_size / ALIGNMENT) + 8;
-  size_t free_list_blocks = 0;
-  size_t free_list_bytes = 0;
-  size_t list_counts[TLSF_FLI_MAX][TLSF_SLI_COUNT];
-  memset(list_counts, 0, sizeof(list_counts));
-
-  for (int fl = 0; fl < TLSF_FLI_MAX; fl++) {
-    for (int sl = 0; sl < TLSF_SLI_COUNT; sl++) {
-       tlsf_block_t* block = ctrl->blocks[fl][sl];
-       tlsf_block_t* sentinel = &ctrl->block_null;
-
-       /* Bitmap consistency. */
-       int has_bit = (ctrl->sl_bitmap[fl] & (1U << sl)) != 0;
-       if (block != sentinel) {
-         CHECK(has_bit, "Bitmap cleared but list not empty");
-       } else {
-         CHECK(!has_bit, "Bitmap set but list empty");
-         continue;
-       }
-
-       CHECK(block != sentinel, "Bucket head points at sentinel");
-
-       tlsf_block_t* walk = block;
-       tlsf_block_t* list_prev = sentinel;
-       size_t count = 0;
-
-       while (walk != sentinel) {
-         CHECK(count++ < max_list_nodes, "Infinite loop detected in free list");
-         CHECK(walk != NULL, "NULL link found in sentinel free list");
-         CHECK(block_is_free(walk), "Used block found in free list");
-         CHECK(walk->prev_free == list_prev, "Free list prev pointer broken");
-         CHECK((block_size(walk) % ALIGNMENT) == 0, "Free block size unaligned");
-         CHECK(block_size(walk) >= TLSF_MIN_BLOCK_SIZE, "Free block too small");
-         CHECK(walk->next_free != walk, "Self-loop detected in free list");
-         CHECK(walk->next_free != NULL, "NULL next link found in sentinel free list");
-
-         mm_pool_desc_t* desc = pool_desc_for_block(ctrl, walk);
-         CHECK(desc != NULL, "Free list block not contained by any pool");
-         CHECK((uintptr_t)walk >= (uintptr_t)desc->start, "Free list block outside pool start");
-         CHECK((uintptr_t)walk < (uintptr_t)desc->end, "Free list block outside pool end");
-
-         /* Prev-physical linkage: next block must mark prev as free and point back. */
-         tlsf_block_t* phys_next = block_next_safe(ctrl, walk);
-         CHECK(phys_next != NULL, "Free block missing next physical");
-         CHECK(block_is_prev_free(phys_next), "Next block missing PREV_FREE");
-         CHECK(block_prev(phys_next) == walk, "Next block prev pointer mismatch");
-
-         /* Size mapping check. */
-         int mapped_fl, mapped_sl;
-         mapping_insert(block_size(walk), &mapped_fl, &mapped_sl);
-         CHECK(mapped_fl == fl && mapped_sl == sl, "Block in wrong free list bucket");
-
-         list_counts[fl][sl]++;
-         free_list_blocks++;
-         free_list_bytes += block_size(walk);
-
-         list_prev = walk;
-         walk = walk->next_free;
-       }
-
-    }
-  }
-
-  CHECK(phys_free_bytes == free_list_bytes, "Free list bytes mismatch");
-  CHECK(phys_free_blocks == free_list_blocks, "Free list blocks mismatch");
-
-  for (int fl = 0; fl < TLSF_FLI_MAX; fl++) {
-    for (int sl = 0; sl < TLSF_SLI_COUNT; sl++) {
-      CHECK(phys_counts[fl][sl] == list_counts[fl][sl], "Free list bucket count mismatch");
-    }
-  }
-
-  #undef CHECK
-  return 1;
+  return list_blocks == phys_blocks && list_hash == phys_hash;
 }
 
-int mm_validate_pool(pool_t pool) {
-  if (!pool) return 0;
+int mm_validate_pool(mm_pool_t p) {
+  if (!p || (uintptr_t)p % ALIGNMENT || (uintptr_t)p->end % ALIGNMENT) return 0;
+  if ((uintptr_t)p->end < (uintptr_t)p + POOL_OVERHEAD + TLSF_MIN_BLOCK_SIZE) return 0;
+  tlsf_block_t* epilogue = pool_epilogue(p);
+  if (epilogue->size & ~TLSF_PREV_FREE) return 0; /* size 0 and used */
 
-  mm_pool_desc_t* desc = pool_desc_from_global(pool);
-  if (!desc) return 0;
-  if (!desc->active) return 0;
-  if (!desc->start || !desc->end) return 0;
-  if (desc->bytes == 0) return 0;
-  if (desc->end != (desc->start + (ptrdiff_t)desc->bytes)) return 0;
-
-  tlsf_block_t* block = (tlsf_block_t*)desc->start;
-  tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
-
-  if ((uintptr_t)desc->start % ALIGNMENT != 0) return 0;
-  if ((uintptr_t)desc->end % ALIGNMENT != 0) return 0;
-
-  if (block_is_free(epilogue)) return 0;
-  if (block_size(epilogue) != 0) return 0;
-
-  size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
+  /* Each block's PREV_FREE flag (and, if set, its prev-phys link) must match the block before it; the first
+  ** block has none. With immediate coalescing, no two free blocks are adjacent. */
   tlsf_block_t* prev = NULL;
-  for (size_t i = 0; i < max_steps; i++) {
-    size_t sz = block_size(block);
-    if (sz == 0) break;
-
-    if ((sz % ALIGNMENT) != 0) return 0;
-    if (sz < TLSF_MIN_BLOCK_SIZE) return 0;
-
-    tlsf_block_t* next = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-    if ((uintptr_t)next > (uintptr_t)epilogue) return 0;
-
-    if (!prev) {
-      /* First block's prev-physical pointer is outside the pool, so it must always be "prev used". */
-      if (block_is_prev_free(block)) return 0;
-    }
-
-    if (block_is_prev_free(block)) {
-      if (!prev) return 0;
-      if (!block_is_free(prev)) return 0;
-      if (block_prev(block) != prev) return 0;
-    } else {
-      if (prev && block_is_free(prev)) return 0;
-    }
-
-    if (next) {
-      if (block_is_free(block)) {
-        if (!block_is_prev_free(next)) return 0;
-        if (block_prev(next) != block) return 0;
-        /* With immediate coalescing, two adjacent free blocks must not exist. */
-        if (block_is_free(next) && block_size(next) != 0) return 0;
-      } else {
-        if (block_is_prev_free(next)) return 0;
-      }
-    }
-
-    prev = block;
-    block = next;
-    if ((uintptr_t)block == (uintptr_t)epilogue) break;
+  for (tlsf_block_t* block = pool_first_block(p);; prev = block, block = block_next(block)) {
+    const int prev_free = prev && block_is_free(prev);
+    if (block_is_prev_free(block) != prev_free) return 0;
+    if (prev_free && (block_prev(block) != prev || block_is_free(block))) return 0;
+    if (block == epilogue) return 1;
+    const size_t size = block_size(block);
+    if (size % ALIGNMENT || size < TLSF_MIN_BLOCK_SIZE) return 0;
+    if (size > (size_t)((char*)epilogue - (char*)block) - BLOCK_HEADER_OVERHEAD) return 0;
   }
-
-  if ((uintptr_t)block != (uintptr_t)epilogue) return 0;
-
-  /* Epilogue prev_free flag must match the last real block's state. */
-  if (!prev) return 0;
-  if (block_is_free(prev)) {
-    if (!block_is_prev_free(epilogue)) return 0;
-    if (block_prev(epilogue) != prev) return 0;
-  } else {
-    if (block_is_prev_free(epilogue)) return 0;
-  }
-
-  return 1;
 }
 
-int mm_check(tlsf_t alloc) {
-  return mm_validate(alloc) ? 0 : 1;
+int mm_check(mm_t ctrl) {
+  return mm_validate(ctrl) ? 0 : 1;
 }
 
-int mm_check_pool(pool_t pool) {
+int mm_check_pool(mm_pool_t pool) {
   return mm_validate_pool(pool) ? 0 : 1;
 }
 
 /*
 ** Public API.
 */
-tlsf_t mm_create(void* mem) {
-  /* Control-only create (TLSF-style): does not implicitly consume remaining bytes as a pool. */
-  if (!mem) return NULL;
-  /* Ensure provided memory is aligned. */
-  if ((uintptr_t)mem % ALIGNMENT != 0) return NULL;
-
-  mm_allocator_t* allocator = (mm_allocator_t*)mem;
-  memset(allocator, 0, sizeof(mm_allocator_t));
-  control_construct(allocator);
-
-  return (tlsf_t)allocator;
+mm_t mm_create(void* mem) {
+  if (!mem || (uintptr_t)mem % ALIGNMENT) return NULL;
+  mm_t ctrl = (mm_t)mem;
+  memset(ctrl, 0, sizeof(*ctrl));
+  control_construct(ctrl);
+  return ctrl;
 }
 
-tlsf_t mm_create_with_pool(void* mem, size_t bytes) {
-  /* Overhead: allocator + alignment padding + min block + epilogue. */
-  size_t overhead = sizeof(mm_allocator_t) + ALIGNMENT + BLOCK_HEADER_OVERHEAD + BLOCK_HEADER_OVERHEAD;
-  if (bytes < overhead + TLSF_MIN_BLOCK_SIZE) return NULL;
-
-  tlsf_t tlsf = mm_create(mem);
-  if (!tlsf) return NULL;
-
-  void* pool_mem = (char*)mem + sizeof(mm_allocator_t);
-  size_t pool_bytes = bytes - sizeof(mm_allocator_t);
-
-  if (!mm_add_pool(tlsf, pool_mem, pool_bytes)) return NULL;
-  return tlsf;
+mm_t mm_create_with_pool(void* mem, size_t bytes) {
+  if (bytes < sizeof(struct mm_allocator)) return NULL;
+  mm_t ctrl = mm_create(mem);
+  if (!ctrl || !mm_add_pool(ctrl, (char*)mem + sizeof(struct mm_allocator), bytes - sizeof(struct mm_allocator))) return NULL;
+  return ctrl;
 }
 
-tlsf_t mm_init_in_place(void* mem, size_t bytes) {
-  return mm_create_with_pool(mem, bytes);
-}
-
-void mm_destroy(tlsf_t alloc) {
-  /* Unregisters this allocator's pools from the global registry. Memory is caller-owned and never freed here. */
-  mm_allocator_t* allocator = (mm_allocator_t*)alloc;
-  if (!allocator) return;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    if (!allocator->pools[i].active) continue;
-    pool_registry_remove(&allocator->pools[i]);
-  }
+void mm_destroy(mm_t ctrl) {
+  /* Nothing to release: all state lives in the caller's memory. */
+  (void)ctrl;
 }
 
 /*
 ** Extensions.
 */
-int mm_reset(tlsf_t tlsf) {
-  mm_allocator_t* allocator = (mm_allocator_t*)tlsf;
-  if (!allocator) return 0;
-
-  /* Refuse to reset if the heap is already inconsistent. */
-  if (!mm_validate(tlsf)) return 0;
-
-  /* Refuse to reset if any live allocation exists in any pool. */
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    mm_pool_desc_t* desc = &allocator->pools[i];
-    if (!desc->active) continue;
-    if (!pool_all_blocks_free(desc)) return 0;
-  }
-
-  control_construct(allocator);
-
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    mm_pool_desc_t* desc = &allocator->pools[i];
-    if (!desc->active) continue;
-
-    tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
-    block_set_size(epilogue, 0);
-    block_set_used(epilogue);
-    block_set_prev_free(epilogue);
-
-    tlsf_block_t* block = (tlsf_block_t*)desc->start;
-    size_t size = (size_t)((char*)epilogue - (char*)block - BLOCK_HEADER_OVERHEAD);
-    if (size < TLSF_MIN_BLOCK_SIZE) return 0;
-
-    block->size = 0;
-    block_set_size(block, size);
-    block_set_free(block);
-    block_set_prev_used(block);
-    block_set_prev(epilogue, block);
-
-    insert_free_block(allocator, block);
-  }
-
-  return mm_validate(tlsf);
+void mm_reset(mm_t ctrl) {
+  if (!ctrl) return;
+  control_construct(ctrl);
+  for (mm_pool_t pool = ctrl->pools; pool; pool = pool->next) pool_init_blocks(ctrl, pool);
 }
 
-pool_t mm_get_pool(tlsf_t tlsf) {
-  mm_allocator_t* allocator = (mm_allocator_t*)tlsf;
-  if (!allocator) return NULL;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    if (allocator->pools[i].active) return (pool_t)allocator->pools[i].start;
+mm_pool_t mm_get_pool(mm_t ctrl) {
+  return ctrl ? ctrl->pools : NULL;
+}
+
+mm_pool_t mm_get_pool_for_ptr(mm_t ctrl, const void* ptr) {
+  if (!ctrl || !ptr) return NULL;
+  for (mm_pool_t pool = ctrl->pools; pool; pool = pool->next) {
+    if ((uintptr_t)ptr > (uintptr_t)pool_first_block(pool) && (uintptr_t)ptr < (uintptr_t)pool->end) return pool;
   }
   return NULL;
 }
 
-pool_t mm_get_pool_for_ptr(tlsf_t tlsf, const void* ptr) {
-  mm_allocator_t* allocator = (mm_allocator_t*)tlsf;
-  if (!allocator || !ptr) return NULL;
+mm_pool_t mm_add_pool(mm_t ctrl, void* mem, size_t bytes) {
+  if (!ctrl || !mem) return NULL;
+  if ((uintptr_t)mem % ALIGNMENT || bytes % ALIGNMENT) return NULL;
+  if (bytes < POOL_OVERHEAD + TLSF_MIN_BLOCK_SIZE) return NULL;
+  /* The main block must fit a size class: a larger one maps past the bucket tables. */
+  if (bytes - POOL_OVERHEAD > BLOCK_SIZE_MAX - ALIGNMENT) return NULL;
 
-  uintptr_t user_addr = (uintptr_t)ptr;
-  if (user_addr < (uintptr_t)BLOCK_START_OFFSET) return NULL;
-
-  tlsf_block_t* block = (tlsf_block_t*)(user_addr - (uintptr_t)BLOCK_START_OFFSET);
-  mm_pool_desc_t* desc = pool_desc_for_block(allocator, block);
-  if (!desc) return NULL;
-  return (pool_t)desc->start;
+  /* Refuse overlap with any pool of this allocator; append, so mm_get_pool returns the first pool. */
+  const uintptr_t start = (uintptr_t)mem, end = start + bytes;
+  mm_pool_t* link = &ctrl->pools;
+  for (; *link; link = &(*link)->next) {
+    if (start < (uintptr_t)(*link)->end && end > (uintptr_t)*link) return NULL;
+  }
+  mm_pool_t pool = mem;
+  pool->next = NULL;
+  pool->end = (char*)mem + bytes;
+  *link = pool;
+  pool_init_blocks(ctrl, pool);
+  ctrl->total_pool_size += bytes;
+  return pool;
 }
 
-pool_t mm_add_pool(tlsf_t tlsf, void* mem, size_t bytes) {
-  mm_allocator_t* allocator = (mm_allocator_t*)tlsf;
-  if (!allocator || !mem) return NULL;
-
-  size_t overhead = ALIGNMENT + BLOCK_HEADER_OVERHEAD + BLOCK_HEADER_OVERHEAD;
-  if (bytes < overhead + TLSF_MIN_BLOCK_SIZE) return NULL;
-
-  uintptr_t start_addr = (uintptr_t)mem;
-  if ((start_addr % ALIGNMENT) != 0) return NULL;
-  if ((bytes % ALIGNMENT) != 0) return NULL;
-  /* The main block (pool minus its header and the epilogue) must fit a size class: a larger one maps past
-  ** the bucket tables. */
-  if (bytes - 2 * BLOCK_HEADER_OVERHEAD > BLOCK_SIZE_MAX - ALIGNMENT) return NULL;
-
-  char* pool_start = (char*)mem;
-  size_t aligned_bytes = bytes;
-  char* pool_end = pool_start + aligned_bytes;
-
-  uintptr_t pool_start_addr = (uintptr_t)pool_start;
-  uintptr_t pool_end_addr = (uintptr_t)pool_end;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    mm_pool_desc_t* p = &allocator->pools[i];
-    if (!p->active) continue;
-    if (pool_start_addr < (uintptr_t)p->end && pool_end_addr > (uintptr_t)p->start) {
-      return NULL;
-    }
-  }
-
-  mm_pool_desc_t* desc = NULL;
-  for (size_t i = 0; i < MM_MAX_POOLS; i++) {
-    if (!allocator->pools[i].active) {
-      desc = &allocator->pools[i];
-      break;
-    }
-  }
-  if (!desc) return NULL;
-
-  desc->start = pool_start;
-  desc->end = pool_end;
-  desc->bytes = aligned_bytes;
-  desc->active = 1;
-  pool_registry_add(desc);
-
-  /* 1. Create epilogue sentinel. */
-  tlsf_block_t* epilogue = (tlsf_block_t*)(pool_end - BLOCK_HEADER_OVERHEAD);
-  block_set_size(epilogue, 0);
-  block_set_used(epilogue);
-  block_set_prev_free(epilogue);
-
-  /*
-  ** 2. Create main free block.
-  ** TLSF 3.1 layout: the first block's prev-phys pointer lives immediately before
-  ** its size word, and falls outside the pool. We never dereference it because
-  ** the first block is always marked prev-used.
-  */
-  tlsf_block_t* block = (tlsf_block_t*)pool_start;
-  size_t size = (size_t)((char*)epilogue - (char*)block - BLOCK_HEADER_OVERHEAD);
-
-  block_set_size(block, size);
-  block_set_free(block);
-  block_set_prev_used(block);
-  block_set_prev(epilogue, block);
-
-  insert_free_block(allocator, block);
-  allocator->total_pool_size += aligned_bytes;
-
-  return (pool_t)pool_start;
+int mm_remove_pool(mm_t ctrl, mm_pool_t pool) {
+  if (!ctrl) return 0;
+  mm_pool_t* link = &ctrl->pools;
+  while (*link && *link != pool) link = &(*link)->next;
+  if (!pool || !*link) return 0;
+  /* Coalescing is immediate, so a pool without live allocations is exactly one free block. */
+  tlsf_block_t* block = pool_first_block(pool);
+  if (!block_is_free(block) || block_next(block) != pool_epilogue(pool)) return 0;
+  remove_free_block(ctrl, block);
+  *link = pool->next;
+  ctrl->total_pool_size -= (size_t)(pool->end - (char*)pool);
+  return 1;
 }
 
-void mm_remove_pool(tlsf_t tlsf, pool_t pool) {
-  mm_allocator_t* allocator = (mm_allocator_t*)tlsf;
-  if (!allocator || !pool) return;
-
-  mm_pool_desc_t* desc = pool_desc_from_handle(allocator, pool);
-  if (!desc) return;
-
-  tlsf_block_t* block = (tlsf_block_t*)desc->start;
-  tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
-
-  size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
-  /* Preflight: refuse to remove if any used block exists (do not mutate state). */
-  for (size_t i = 0; i < max_steps; i++) {
-    size_t sz = block_size(block);
-    if (sz == 0) break;
-
-    if (!block_is_free(block)) return;
-
-    block = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-    if ((uintptr_t)block > (uintptr_t)epilogue) return;
-  }
-
-  if ((uintptr_t)block != (uintptr_t)epilogue) return;
-
-  /* Removal: every block in the pool is free, so remove free-list nodes. */
-  block = (tlsf_block_t*)desc->start;
-  for (size_t i = 0; i < max_steps; i++) {
-    size_t sz = block_size(block);
-    if (sz == 0) break;
-
-    if (!block_is_free(block)) return;
-    remove_free_block(allocator, block);
-
-    block = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-    if ((uintptr_t)block > (uintptr_t)epilogue) return;
-  }
-
-  allocator->total_pool_size -= desc->bytes;
-  pool_registry_remove(desc);
-  desc->active = 0;
-  desc->start = NULL;
-  desc->end = NULL;
-  desc->bytes = 0;
-}
-
-void* mm_malloc(tlsf_t tlsf, size_t bytes) {
-  mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
+void* mm_malloc(mm_t ctrl, size_t bytes) {
   if (!ctrl || bytes == 0) return NULL;
 
   if (bytes < TLSF_MIN_BLOCK_SIZE) bytes = TLSF_MIN_BLOCK_SIZE;
@@ -919,24 +607,22 @@ void* mm_malloc(tlsf_t tlsf, size_t bytes) {
   return block_prepare_used(ctrl, block, bytes);
 }
 
-void mm_free(tlsf_t tlsf, void* ptr) {
-  mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
+void mm_free(mm_t ctrl, void* ptr) {
   if (!ptr || !ctrl) return;
 
   tlsf_block_t* block = user_to_block(ptr);
 
-  block_mark_as_free(ctrl, block);
+  block_mark_as_free(block);
   block = block_merge_prev(ctrl, block);
   block = block_merge_next(ctrl, block);
   insert_free_block(ctrl, block);
 }
 
-void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
-  mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
+void* mm_realloc(mm_t ctrl, void* ptr, size_t size) {
 
-  if (!ptr) return mm_malloc(tlsf, size);
+  if (!ptr) return mm_malloc(ctrl, size);
   if (size == 0) {
-    mm_free(tlsf, ptr);
+    mm_free(ctrl, ptr);
     return NULL;
   }
   if (!ctrl) return NULL;
@@ -961,11 +647,11 @@ void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
   ** so multi-pool safety is retained without explicit boundary checks.
   */
   if (adjusted_size > current_size && (!block_is_free(next) || adjusted_size > combined)) {
-    void* new_ptr = mm_malloc(tlsf, size);
+    void* new_ptr = mm_malloc(ctrl, size);
     if (new_ptr) {
       size_t copy_size = (current_size < size) ? current_size : size;
-      copy_realloc_payload(new_ptr, ptr, copy_size);
-      mm_free(tlsf, ptr);
+      memcpy(new_ptr, ptr, copy_size);
+      mm_free(ctrl, ptr);
     }
     return new_ptr;
   }
@@ -980,14 +666,13 @@ void* mm_realloc(tlsf_t tlsf, void* ptr, size_t size) {
   return ptr;
 }
 
-void* mm_memalign(tlsf_t tlsf, size_t align, size_t bytes) {
-  mm_allocator_t* ctrl = (mm_allocator_t*)tlsf;
+void* mm_memalign(mm_t ctrl, size_t align, size_t bytes) {
   if (!ctrl) return NULL;
   if (align == 0 || (align & (align - 1)) != 0) return NULL; /* must be power of two */
   if (bytes == 0) return NULL;
 
   /* If alignment is <= default alignment, regular malloc suffices. */
-  if (align <= ALIGNMENT) return mm_malloc(tlsf, bytes);
+  if (align <= ALIGNMENT) return mm_malloc(ctrl, bytes);
 
   /* Bound both inputs before any arithmetic: then every sum below stays under 4 * BLOCK_SIZE_MAX and cannot
   ** overflow. An alignment of BLOCK_SIZE_MAX or more can never be satisfied. */
@@ -1057,7 +742,7 @@ size_t mm_block_size(void* ptr) {
 }
 
 size_t mm_size(void) {
-  return sizeof(mm_allocator_t);
+  return sizeof(struct mm_allocator);
 }
 
 size_t mm_align_size(void) {
@@ -1074,8 +759,7 @@ size_t mm_block_size_max(void) {
 }
 
 size_t mm_pool_overhead(void) {
-  /* Worst-case internal overhead of adding a pool (includes alignment slop). */
-  return ALIGNMENT + (2 * BLOCK_HEADER_OVERHEAD);
+  return POOL_OVERHEAD;
 }
 
 size_t mm_alloc_overhead(void) {
@@ -1083,39 +767,9 @@ size_t mm_alloc_overhead(void) {
   return BLOCK_START_OFFSET;
 }
 
-#if defined(DEBUG_OUTPUT)
-static void default_walker(void* ptr, size_t size, int used, void* user) {
-  (void)user;
-  printf("%p %zu %d\n", ptr, size, used);
-}
-#endif
-
-void mm_walk_pool(pool_t pool, mm_walker walker, void* user) {
-  if (!pool) return;
-  if (!walker) {
-#if defined(DEBUG_OUTPUT)
-    walker = default_walker;
-#else
-    return;
-#endif
-  }
-
-  mm_pool_desc_t* desc = pool_desc_from_global(pool);
-  if (!desc || !desc->active) return;
-
-  tlsf_block_t* block = (tlsf_block_t*)desc->start;
-  tlsf_block_t* epilogue = (tlsf_block_t*)(desc->end - BLOCK_HEADER_OVERHEAD);
-
-  size_t max_steps = (desc->bytes / ALIGNMENT) + 2;
-  for (size_t i = 0; i < max_steps; i++) {
-    size_t sz = block_size(block);
-    if (sz == 0) break;
-
-    int used = block_is_free(block) ? 0 : 1;
-    walker(block_to_user(block), sz, used, user);
-
-    tlsf_block_t* next = (tlsf_block_t*)((char*)block + BLOCK_HEADER_OVERHEAD + sz);
-    if ((uintptr_t)next > (uintptr_t)epilogue) break;
-    block = next;
+void mm_walk_pool(mm_pool_t pool, mm_walker walker, void* user) {
+  if (!pool || !walker) return;
+  for (tlsf_block_t* b = pool_first_block(pool); (uintptr_t)b < (uintptr_t)pool_epilogue(pool); b = block_next(b)) {
+    walker(block_to_user(b), block_size(b), !block_is_free(b), user);
   }
 }

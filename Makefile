@@ -1,8 +1,8 @@
 CC = gcc
 BASE_FLAGS = -Wall -Wextra -std=c99 -Isrc
-CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
+CFLAGS = $(BASE_FLAGS) -g
 SRC = src/memoman.c
-# Every binary links memoman.c, so any library header change must rebuild everything.
+# Every binary builds memoman.c (tests include it), so a change to it or its header rebuilds everything.
 LIB_HEADERS = $(wildcard src/*.h)
 TEST_DIR = tests
 BIN_DIR = tests/bin
@@ -24,7 +24,7 @@ SOAK_BIN = $(BIN_DIR)/test_soak
 # Records the compiler + flags the test binaries were built with; rewritten only when they change,
 # so switching between run/debug/benchmark/soak flavours forces a rebuild.
 FLAGS_STAMP = $(BIN_DIR)/.cflags
-# -MMD covers each test's own headers (test_framework.h, memoman_test_internal.h).
+# -MMD covers each test's own headers (test_framework.h).
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
 .PHONY: all clean debug benchmark run check check-wasm
@@ -37,7 +37,6 @@ DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 .PHONY: FORCE
 
 all: $(TEST_BINS)
-	@echo "Built with debug output enabled"
 
 $(FLAGS_STAMP): FORCE
 	@mkdir -p $(BIN_DIR)
@@ -45,11 +44,12 @@ $(FLAGS_STAMP): FORCE
 
 FORCE:
 
+# Tests include memoman.c themselves (tests/test_framework.h).
 $(BIN_DIR)/%: $(TEST_DIR)/%.c $(SRC) $(LIB_HEADERS) $(FLAGS_STAMP)
-	$(CC) $(CFLAGS) $(DEP_FLAGS) -o $@ $(SRC) $<
+	$(CC) $(CFLAGS) $(DEP_FLAGS) -o $@ $<
 
 $(SOAK_BIN): $(TEST_DIR)/test_soak.c $(SRC) $(LIB_HEADERS) $(FLAGS_STAMP)
-	$(CC) $(CFLAGS) $(DEP_FLAGS) -o $@ $(SRC) $<
+	$(CC) $(CFLAGS) $(DEP_FLAGS) -o $@ $<
 
 -include $(wildcard $(BIN_DIR)/*.d)
 
@@ -64,7 +64,7 @@ check:
 check-wasm:
 	@scripts/wasm.sh
 
-debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
+debug: CFLAGS = $(BASE_FLAGS) -g
 debug: $(TEST_BINS)
 	@echo "Built with debug symbols"
 
@@ -107,7 +107,7 @@ soak: CFLAGS = $(BASE_FLAGS) -O2 -DNDEBUG
 soak: $(SOAK_BIN)
 	./$(SOAK_BIN)
 
-soak_debug: CFLAGS = $(BASE_FLAGS) -g -DDEBUG_OUTPUT
+soak_debug: CFLAGS = $(BASE_FLAGS) -g
 soak_debug: $(SOAK_BIN)
 	./$(SOAK_BIN)
 

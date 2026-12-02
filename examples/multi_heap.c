@@ -10,8 +10,9 @@
 **   threads_N   - N threads, each owning its own heap on its own arena, run
 **                 create / random ops with payload checks / validate / destroy.
 **
-** Tracks REVIEW.md #3, #19, #25. Expected on the registry-based allocator:
-** drop_arena crashes, recreate hangs, threads_N>1 may crash or corrupt.
+** Tracks REVIEW.md #3, #19, #25. On the old registry-based allocator (before step 4)
+** drop_arena crashed, recreate hung and threads_N>1 raced; each allocator now
+** keeps its pool list in its own memory, so all of them must pass.
 */
 #define _GNU_SOURCE
 #include "ex_common.h"
@@ -27,7 +28,7 @@
 /* Failure bits, so the result says which check broke. */
 #define FAIL_PAYLOAD 1   /* a live allocation's bytes changed */
 #define FAIL_VALIDATE 2  /* mm_validate(heap) */
-#define FAIL_POOL 4      /* mm_validate_pool(pool), which looks the pool up by address */
+#define FAIL_POOL 4      /* mm_validate_pool(pool) */
 #define FAIL_CREATE 8    /* mm_create_with_pool */
 
 typedef struct {
@@ -49,13 +50,13 @@ static int scenario_drop_arena(void* unused) {
   void* b = map_arena(ARENA_BYTES);
   if (!a || !b) return 10;
 
-  tlsf_t ha = mm_create_with_pool(a, ARENA_BYTES);
+  mm_t ha = mm_create_with_pool(a, ARENA_BYTES);
   if (!ha || !mm_malloc(ha, 128)) return 11;
 
   /* Caller reclaims the arena without mm_destroy. */
   munmap(a, ARENA_BYTES);
 
-  tlsf_t hb = mm_create_with_pool(b, ARENA_BYTES);
+  mm_t hb = mm_create_with_pool(b, ARENA_BYTES);
   if (!hb) return 12;
   void* p = mm_malloc(hb, 256);
   if (!p) return 13;
@@ -75,17 +76,17 @@ static int scenario_recreate(void* unused) {
   if (!a || !b) return 10;
 
   /* Re-initialising an arena in place, e.g. on a level/session restart. */
-  tlsf_t h1 = mm_create_with_pool(a, ARENA_BYTES);
+  mm_t h1 = mm_create_with_pool(a, ARENA_BYTES);
   if (!h1) return 11;
-  tlsf_t h2 = mm_create_with_pool(a, ARENA_BYTES);
+  mm_t h2 = mm_create_with_pool(a, ARENA_BYTES);
   if (!h2) return 12;
 
-  tlsf_t hb = mm_create_with_pool(b, ARENA_BYTES);
+  mm_t hb = mm_create_with_pool(b, ARENA_BYTES);
   if (!hb) return 13;
-  pool_t pb = mm_get_pool(hb);
+  mm_pool_t pb = mm_get_pool(hb);
   mm_destroy(hb);
 
-  /* Lookup of a pool that is no longer registered. */
+  /* A pool handle of a heap that was destroyed. */
   (void)mm_validate_pool(pb);
 
   void* p = mm_malloc(h2, 512);
@@ -123,7 +124,7 @@ static void* thread_main(void* argp) {
   while (ex_wall_s() < arg->deadline) {
     uint8_t* arena = (uint8_t*)aligned_alloc(16, ARENA_BYTES);
     if (!arena) break;
-    tlsf_t mm = mm_create_with_pool(arena, ARENA_BYTES);
+    mm_t mm = mm_create_with_pool(arena, ARENA_BYTES);
     if (!mm) {
       __atomic_or_fetch(&arg->out->fail_bits, FAIL_CREATE, __ATOMIC_RELAXED);
       free(arena);

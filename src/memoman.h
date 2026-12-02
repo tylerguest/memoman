@@ -3,83 +3,100 @@
 #define INCLUDED_memoman
 
 /*
-** memoman: deterministic, pool-based TLSF allocator (TLSF 3.1 semantics).
+** memoman: a TLSF allocator (TLSF 3.1 semantics) over memory the caller provides.
 **
-** Ownership model:
-** - The caller provides all memory (one or more pools).
-** - The allocator never allocates or frees OS memory.
-** - `mm_destroy()` never frees memory; the caller frees the backing buffers.
+** - All state lives in the caller's memory: the control structure (mm_size() bytes) and one or more pools,
+**   each starting with a small header that links it into its allocator's list. memoman never calls the OS and
+**   has no global state, so separate instances can be used from separate threads. One instance is not
+**   thread-safe: lock around it if it is shared.
+** - Addresses and sizes passed in must be multiples of mm_align_size() (sizeof(size_t)); others are rejected.
 **
-** Alignment rules:
-** - `mm_create()`/`mm_create_with_pool()` require `mem` aligned to `sizeof(size_t)`.
-** - `mm_add_pool()` requires `mem` and `bytes` aligned to `sizeof(size_t)`; misaligned pools are rejected.
+** Complexity: mm_malloc, mm_memalign, mm_free and an in-place mm_realloc are O(1); a moving mm_realloc adds
+** an O(size) copy. mm_add_pool, mm_remove_pool, mm_get_pool_for_ptr and mm_reset are O(pools). The
+** diagnostics (mm_validate, mm_validate_pool, mm_walk_pool) are O(blocks).
 */
 
 #include <stddef.h>
+
+#define MEMOMAN_VERSION_MAJOR 0
+#define MEMOMAN_VERSION_MINOR 1
+#define MEMOMAN_VERSION_PATCH 0
+#define MEMOMAN_VERSION "0.1.0"
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
-/* tlsf_t: a TLSF allocator handle (may contain 1..N pools). */
-/* pool_t: base address of a managed pool (TLSF-style). */
-typedef void* tlsf_t;
-typedef void* pool_t;
+typedef struct mm_allocator* mm_t; /* an allocator */
+typedef struct mm_pool* mm_pool_t; /* one of its pools */
 
 /*
-** Create/destroy an allocator instance (in-place).
-**
-** - `mm_create` is TLSF-style control-only creation: it does not implicitly add a pool.
-** - `mm_create_with_pool` is the convenience API for a single backing buffer: it creates the control block
-**   and adds the remaining bytes as the first pool.
+** Creating an allocator. `mem` holds the control structure (mm_size() bytes). mm_create adds no pool;
+** mm_create_with_pool uses the rest of `bytes` as the first pool. NULL if `mem` is NULL or misaligned, or
+** the pool is rejected (see mm_add_pool). Creating over a live allocator forgets it.
+** mm_destroy does nothing: the caller owns all memory and may reuse it at any time.
 */
-tlsf_t mm_create(void* mem);
-tlsf_t mm_create_with_pool(void* mem, size_t bytes);
-void mm_destroy(tlsf_t alloc);
-pool_t mm_get_pool(tlsf_t alloc);
-
-/* Add/remove memory pools. */
-pool_t mm_add_pool(tlsf_t alloc, void* mem, size_t bytes);
-void mm_remove_pool(tlsf_t alloc, pool_t pool);
-
-/* malloc/memalign/realloc/free replacements. */
-void* mm_malloc(tlsf_t alloc, size_t bytes);
-void* mm_memalign(tlsf_t alloc, size_t align, size_t bytes);
-void* mm_realloc(tlsf_t alloc, void* ptr, size_t size);
+mm_t mm_create(void* mem);
+mm_t mm_create_with_pool(void* mem, size_t bytes);
+void mm_destroy(mm_t mm);
 
 /*
-** Trusted-pointer contract (TLSF 3.1):
-** The non-NULL pointer passed to mm_free() and mm_realloc() must be a live
-** allocation returned by the same allocator instance. Invalid pointers,
-** interior pointers, stale pointers, and double frees are undefined behavior.
-** Validation helpers (mm_validate / mm_check / mm_check_pool) are diagnostic
-** tools; they are not a defense against invalid pointers on the hot path.
+** Pools.
+** mm_add_pool returns NULL if `mem` or `bytes` is misaligned, the pool is smaller than
+**   mm_pool_overhead() + mm_block_size_min(), its block would exceed mm_block_size_max(), or it overlaps one
+**   of this allocator's pools.
+** mm_remove_pool returns 1 if the pool was removed, 0 if it has live allocations or isn't one of this
+**   allocator's pools.
+** mm_get_pool returns the first pool added, mm_get_pool_for_ptr the pool containing `ptr`; NULL if none.
 */
-void mm_free(tlsf_t alloc, void* ptr);
+mm_pool_t mm_add_pool(mm_t mm, void* mem, size_t bytes);
+int mm_remove_pool(mm_t mm, mm_pool_t pool);
+mm_pool_t mm_get_pool(mm_t mm);
+mm_pool_t mm_get_pool_for_ptr(mm_t mm, const void* ptr);
 
-/* Returns internal block size, not original request size. */
+/*
+** Allocation. mm_malloc, mm_memalign and mm_realloc return NULL for size 0, for sizes above
+** mm_block_size_max(), and when no free block is large enough. Free blocks are found by size class (good
+** fit), so a request can fail although a free block of exactly its size exists.
+** mm_malloc's result is aligned to mm_align_size().
+** mm_memalign returns NULL unless `align` is a power of two.
+** mm_realloc(mm, NULL, n) is mm_malloc(mm, n); mm_realloc(mm, p, 0) frees p and returns NULL. It resizes in
+**   place when it can. When it has to move, the result is aligned to mm_align_size() only, even if p came
+**   from mm_memalign. On failure p is left untouched.
+** mm_free(mm, NULL) does nothing.
+** Pointers passed to mm_free and mm_realloc must be live allocations of the same allocator. Anything else
+** (interior or stale pointers, double frees) is undefined behaviour; the diagnostics below don't catch it.
+*/
+void* mm_malloc(mm_t mm, size_t bytes);
+void* mm_memalign(mm_t mm, size_t align, size_t bytes);
+void* mm_realloc(mm_t mm, void* ptr, size_t size);
+void mm_free(mm_t mm, void* ptr);
+
+/* Drops every allocation at once: each pool becomes one free block again. */
+void mm_reset(mm_t mm);
+
+/* The usable size of an allocation: at least what was requested. */
 size_t mm_block_size(void* ptr);
 
-/* Overheads/limits of internal structures. */
-size_t mm_size(void);
-size_t mm_align_size(void);
-size_t mm_block_size_min(void);
-size_t mm_block_size_max(void);
-size_t mm_pool_overhead(void);
-size_t mm_alloc_overhead(void);
+/* Sizes and limits. */
+size_t mm_size(void);           /* bytes of the control structure */
+size_t mm_align_size(void);     /* alignment of every result and every pool */
+size_t mm_block_size_min(void); /* smallest block */
+size_t mm_block_size_max(void); /* largest block */
+size_t mm_pool_overhead(void);  /* bytes a pool spends on itself */
+size_t mm_alloc_overhead(void); /* bytes an allocation spends on itself */
 
-/* Debugging. */
+/*
+** Diagnostics. mm_validate checks a whole allocator (every pool and the free lists), mm_validate_pool one
+** pool; both return 1 if consistent, 0 if not. mm_check / mm_check_pool return the reverse (0 if consistent),
+** like TLSF's tlsf_check. mm_walk_pool calls `walker` for every block of the pool.
+*/
 typedef void (*mm_walker)(void* ptr, size_t size, int used, void* user);
-void mm_walk_pool(pool_t pool, mm_walker walker, void* user);
-int mm_validate(tlsf_t alloc);
-int mm_validate_pool(pool_t pool);
-int mm_check(tlsf_t alloc);
-int mm_check_pool(pool_t pool);
-
-/* Memoman extensions (TLSF does not define these). */
-tlsf_t mm_init_in_place(void* mem, size_t bytes);
-pool_t mm_get_pool_for_ptr(tlsf_t alloc, const void* ptr);
-int mm_reset(tlsf_t alloc);
+int mm_validate(mm_t mm);
+int mm_validate_pool(mm_pool_t pool);
+int mm_check(mm_t mm);
+int mm_check_pool(mm_pool_t pool);
+void mm_walk_pool(mm_pool_t pool, mm_walker walker, void* user);
 
 #if defined(__cplusplus)
 };

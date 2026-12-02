@@ -1,11 +1,10 @@
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 
 #include <stdint.h>
 
 typedef struct {
-  tlsf_t alloc;
-  pool_t pool;
+  mm_t alloc;
+  mm_pool_t pool;
   size_t blocks;
   size_t used_blocks;
   size_t free_blocks;
@@ -30,31 +29,31 @@ static int test_validate_pool_smoke(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
   uint8_t pool2[128 * 1024] __attribute__((aligned(16)));
 
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
 
-  pool_t p0 = mm_get_pool(alloc);
+  mm_pool_t p0 = mm_get_pool(alloc);
   ASSERT_NOT_NULL(p0);
-  ASSERT((mm_validate_pool)(p0));
+  ASSERT(mm_validate_pool(p0));
 
-  void* a = (mm_malloc)(alloc, 1024);
+  void* a = mm_malloc(alloc, 1024);
   ASSERT_NOT_NULL(a);
 
-  pool_t p2 = mm_add_pool(alloc, pool2, sizeof(pool2));
+  mm_pool_t p2 = mm_add_pool(alloc, pool2, sizeof(pool2));
   ASSERT_NOT_NULL(p2);
-  ASSERT((mm_validate_pool)(p2));
+  ASSERT(mm_validate_pool(p2));
 
-  void* b = (mm_malloc)(alloc, 64 * 1024);
+  void* b = mm_malloc(alloc, 64 * 1024);
   ASSERT_NOT_NULL(b);
 
-  ASSERT((mm_validate)(alloc));
-  ASSERT((mm_validate_pool)(p0));
-  ASSERT((mm_validate_pool)(p2));
+  ASSERT(mm_validate(alloc));
+  ASSERT(mm_validate_pool(p0));
+  ASSERT(mm_validate_pool(p2));
 
-  (mm_free)(alloc, a);
-  (mm_free)(alloc, b);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, a);
+  mm_free(alloc, b);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
 
   return 1;
 }
@@ -63,19 +62,19 @@ static int test_walk_pool_counts(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
   uint8_t pool2[128 * 1024] __attribute__((aligned(16)));
 
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
 
-  void* a = (mm_malloc)(alloc, 1024);
+  void* a = mm_malloc(alloc, 1024);
   ASSERT_NOT_NULL(a);
 
-  pool_t p0 = mm_get_pool(alloc);
+  mm_pool_t p0 = mm_get_pool(alloc);
   ASSERT_NOT_NULL(p0);
 
-  pool_t p2 = mm_add_pool(alloc, pool2, sizeof(pool2));
+  mm_pool_t p2 = mm_add_pool(alloc, pool2, sizeof(pool2));
   ASSERT_NOT_NULL(p2);
 
-  void* b = (mm_malloc)(alloc, 64 * 1024);
+  void* b = mm_malloc(alloc, 64 * 1024);
   ASSERT_NOT_NULL(b);
 
   walk_stats_t st0 = {0};
@@ -96,29 +95,29 @@ static int test_walk_pool_counts(void) {
   ASSERT_GT(st2.blocks, 0);
   ASSERT_GT(st2.used_blocks, 0);
 
-  (mm_free)(alloc, a);
-  (mm_free)(alloc, b);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, a);
+  mm_free(alloc, b);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
 static int test_validate_pool_detects_corruption(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
-  tlsf_t alloc = mm_create_with_pool(backing, sizeof(backing));
+  mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
   ASSERT_NOT_NULL(alloc);
 
-  pool_t p0 = mm_get_pool(alloc);
+  mm_pool_t p0 = mm_get_pool(alloc);
   ASSERT_NOT_NULL(p0);
 
-  void* a = (mm_malloc)(alloc, 1024);
+  void* a = mm_malloc(alloc, 1024);
   ASSERT_NOT_NULL(a);
 
   tlsf_block_t* block = (tlsf_block_t*)((char*)a - BLOCK_START_OFFSET);
   block->size = ((size_t)1 << 20) | (block->size & ~TLSF_SIZE_MASK);
 
-  ASSERT(!(mm_validate_pool)(p0));
-  (mm_destroy)(alloc);
+  ASSERT(!mm_validate_pool(p0));
+  mm_destroy(alloc);
   return 1;
 }
 

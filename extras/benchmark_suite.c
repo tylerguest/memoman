@@ -32,7 +32,7 @@ typedef struct {
 } allocator_vtable_t;
 
 /* Wrappers for Memoman */
-static tlsf_t bench_allocator = NULL;
+static mm_t bench_allocator = NULL;
 static void* bench_pool = NULL;
 #define BENCH_POOL_SIZE (1024 * 1024 * 1024) /* 1GB */
 

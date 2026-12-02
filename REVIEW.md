@@ -14,10 +14,10 @@ How to use this file:
 
 ## Status
 
-- Branch `review-fixes`. Steps 0–3 are done; **next: step 4 (pool design and API-break batch)**.
-- Open memory-safety bug: #3 (global pool registry). #1 and #2 are fixed with regression tests.
-- Gate: `make check` passes (195 checks); one expected failure, ThreadSanitizer on `multi_heap` (#3).
-  Branch coverage of `memoman.c` by the unit tests: 84.8% taken (73% at the baseline).
+- Branch `review-fixes`. Steps 0–4 are done; **next: step 5 (layout and alignment, G1 and G2)**.
+- No open memory-safety bugs: #1, #2 and #3 are fixed with regression tests.
+- Gate: `make check` passes (196 checks, no expected failures).
+  Branch coverage of `memoman.c` by the unit tests: 84.8% taken at step 3 (73% at the baseline).
   `make check-wasm` runs the unit tests and fuzzer as 32-bit wasm32 (77 checks), in CI too.
   CI runs `make check` and the comparison on every push, and publishes the results dashboard
   (<https://tylerguest.github.io/memoman/>).
@@ -27,8 +27,8 @@ How to use this file:
 ## Scorecard
 
 Measured with `make bench-compare` (Ryzen 7 3800X, 70 KiB arena, TSC ticks; lower is better unless stated).
-Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. "Now" is step 2
-(allocator unchanged since `075a1f7`). Update the "now" column after every step that touches the allocator
+Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. "Now" is step 4's
+pool design (that run read ~3% slow for every allocator, rlsf included). Update the "now" column after every step that touches the allocator
 (Testing policy).
 
 Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94–106); memoman's stay within
@@ -36,13 +36,13 @@ Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94�
 
 | Metric | memoman now | rlsf | best other | Target | Goal |
 | --- | ---: | ---: | ---: | ---: | --- |
-| pair cost at 8 B alignment (`align`: mean of range medians) | 76 | 102 | dlmalloc 37 | ≤ 78 | keep |
-| pair cost at 16 B alignment (`align`) | 126 | 101 | o1heap 80 | ≤ 82 | G1 |
-| pair cost at 32 B alignment (`align`) | 132 | 100 | o1heap 80 | ≤ rlsf | G1 |
-| arena filled before first failure, 256–4095 B requests (`capacity`; higher is better) | 86.6–87.1% | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
-| control structure, 64-bit | 8,072 B in arena | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB (small-pool config) | G2 |
-| code linked for init/alloc/free (`codesize.json`) | 2,339 B | 1,346 B | umm 876 B | ≤ 1,600 B | G3 |
-| the same on wasm32 (`codesize_wasm.json`) | 3,319 B | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
+| pair cost at 8 B alignment (`align`: mean of range medians) | 79 | 105 | dlmalloc 38 | ≤ 78 | keep |
+| pair cost at 16 B alignment (`align`) | 129 | 104 | o1heap 83 | ≤ 82 | G1 |
+| pair cost at 32 B alignment (`align`) | 135 | 102 | o1heap 82 | ≤ rlsf | G1 |
+| arena filled before first failure, 256–4095 B requests (`capacity`; higher is better) | 87.1–88.8% | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
+| control structure, 64-bit | 6,544 B in arena | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB (small-pool config) | G2 |
+| code linked for init/alloc/free (`codesize.json`) | 2,179 B | 1,346 B | umm 860 B | ≤ 1,600 B | G3 |
+| the same on wasm32 (`codesize_wasm.json`) | 3,077 B | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
 | single-call allocate p99.9 (`tail`) | 234 | 156 | o1heap/glibc 117–156 | ≤ rlsf | G4 |
 
 Already ahead: faster than Conte's TLSF in every size range, and faster than rlsf at natural alignment
@@ -65,6 +65,7 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
   85.7/94.0/94.9%, dlmalloc 91.1/95.4/94.9%. The 8,072 B control structure is **11.5% of the arena**; adding
   it back gives ~98.6%, so nearly the whole gap is the control structure. That is the bucket table sized for
   4 GiB blocks, plus `pools[32]` (~1.5 KB).
+  After #19 (step 4): 6,544 B (9.1%), fill 85.5/88.8/87.1%; the rest is the bucket table (#20).
   *Done when:* a small-pool configuration (max block ≤ 64 KiB) has a control structure ≤ 2 KiB and fills
   ≥ 94% at 256–4095 B; the default configuration still passes everything.
 - [ ] **G3. Code size.** Steps 4 and 5 (#19, #35, #17).
@@ -75,6 +76,7 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
   - `block_locate_free` 275 B.
 
   On wasm32 the gap is wider: 3,319 B vs rlsf 1,153 B (2.9x, against 1.75x on x86-64).
+  After #19 (step 4): 2,179 B, wasm32 3,077 B; `mm_add_pool` 363 → 200 B.
   *Done when:* ≤ 1,600 B on x86-64 `-O2` and on wasm32.
 - [ ] **G4. Worst case is our pitch but not yet shown.** Step 7 (#22).
   `tail` mode, allocate p50/p99/p99.9: memoman 117/195/234, rlsf 78/156/156, o1heap 78/117/156, Conte
@@ -147,15 +149,31 @@ scorecard updated.
   checks shadowed by earlier ones (drop them in the #13 rewrite; the corruption test keeps it honest),
   `mm_validate_pool`'s descriptor checks and `mm_remove_pool`'s walks (#19, #7), and two dead checks after
   `mm_memalign`'s gap adjustment (#35, step 5).
-- [ ] **Step 4. Pool design and API-break batch.**
-  - per-allocator pool list, deleting the global registry (#3, #19);
-  - `mm_reset` semantics (#14);
-  - renames and cleanup (#9, #17);
-  - `mm_remove_pool` reports failure (#7);
-  - `mm_validate` rewritten over the pool list (#13);
-  - behaviour and complexity contract in the header (#28);
-  - version macros and CHANGELOG (#27);
-  - tests migrated off the framework's API shims (#32).
+- [x] **Step 4. Pool design and API-break batch.** The pool design:
+  - per-allocator pool list in a 2-word header at the start of each pool; the global registry and the 32-entry
+    table are gone (#3, #19). `mm_destroy` is a no-op. The control structure shrinks 1,528 B, and `mm_add_pool`
+    363 → 200 B;
+  - `mm_reset` drops every allocation in O(pools) and returns `void` (#14);
+  - `mm_remove_pool` returns 1/0; a pool is removable when it is one free block, an O(1) check (#7);
+  - `mm_validate` walks the pool list and compares free blocks by count and an address hash instead of
+    per-bucket tables: stack 12,960 → 64 B (#13);
+  - `test_regress_pool_registry` (both probes failed before: overwritten dropped arena, hang); 40 pools in
+    `test_guards_edge`; the fuzzer checks `mm_remove_pool`'s result and resets mid-run; `multi_heap` all-ok and
+    the TSan XFAIL removed.
+
+  Each pool costs 16 B more (its header): `mm_pool_overhead()` is 32 B on 64-bit, and the examples' layouts shift
+  slightly.
+
+  Then the API batch:
+  - typed handles `mm_t` / `mm_pool_t` replace `tlsf_t` / `pool_t` (#9);
+  - dead code gone: `mm_init_in_place`, the `TLSF_*` aliases, the unused `ctrl` parameters, the unrolled
+    realloc copy (realloc medians unchanged), the `DEBUG_OUTPUT` default walker; object code 6,433 → 5,505 B
+    (#17);
+  - `memoman.h` states each function's results, failure cases and complexity (#28); the README links to it
+    instead of copying the prototypes;
+  - `MEMOMAN_VERSION*` macros, 0.1.0, and `CHANGELOG.md` with the breaking changes (#27);
+  - tests call the real API on an explicit `test_heap`; the one-argument shims are gone (#32). The test
+    internals header folded into `memoman.c`, which the tests now compile directly (#16).
 
   *Tests:* first port the confirmed probes (registry use-after-free, re-create hang) as failing regression
   tests. Then: more than 32 pools; independent instances on separate threads; arenas dropped or re-created
@@ -216,7 +234,7 @@ scorecard updated.
   Confirmed: returns non-NULL, then the heap fails `mm_validate`.
   `mm_memalign` rounds `bytes` up without an overflow guard. `SIZE_MAX` wraps to 0, a 0-byte block is carved
   out of the heap, and the size-0 block looks like an epilogue. `mm_malloc` has the guard; memalign doesn't.
-- [ ] **3. Global pool registry (`g_pool_list`).** Step 4; the fix is #19.
+- [x] **3. Global pool registry (`g_pool_list`).** Fixed in step 4 by #19 (`test_regress_pool_registry`).
   Every pool from every allocator is linked into one process-wide list, only so `mm_validate_pool` /
   `mm_walk_pool` can find a pool by address. Consequences:
   - Dropping an arena without `mm_destroy` leaves dangling nodes. That's normal for TLSF (stack buffers,
@@ -242,24 +260,25 @@ scorecard updated.
   trait. Optional O(1) fix: on search failure, check the head of the exact `mapping_insert` bucket.
   *Measured:* at pool saturation only ~0.6% of failed requests had a big-enough block (3,625 of 636,587
   uniform; 329 of 46,563 mixed; 0 for power-of-two sizes); in `mcu_queue` it's 59 of 26,566. Low priority.
-- [ ] **7. Silent failures and no debug mode.** Step 4 (return value), step 6 (debug mode, with #24).
-  `mm_remove_pool` returns `void`, so a refused removal is invisible. Add an opt-in debug build with O(1)
+- [~] **7. Silent failures and no debug mode.** Return value done in step 4; debug mode is step 6 (with #24).
+  ~~`mm_remove_pool` returns `void`, so a refused removal is invisible.~~ It returns 1/0. Add an opt-in debug build with O(1)
   checks: double free ("block already free" in `mm_free`), and realloc/free of a block that isn't in use.
 - [ ] **8. API gaps.** Step 6, with #25.
   `mm_calloc`; `posix_memalign` / `aligned_alloc`-style wrappers; stats (free bytes, and the largest free
   block, which is O(1) from the bitmaps); optional lock hooks for shared instances.
-- [ ] **9. Symbol hygiene.** Step 4.
-  `mm_get_mapping_indices` / `mm_get_mapping_search_indices` are exported for tests but not declared in the
-  public header. `tlsf_t` / `pool_t` clash with any other TLSF header in the same project; the comparison
+- [x] **9. Symbol hygiene.** Done in step 4: typed `mm_t` / `mm_pool_t`; the test hooks are gone.
+  ~~`mm_get_mapping_indices` / `mm_get_mapping_search_indices` are exported for tests but not declared in the
+  public header.~~ Deleted in step 4: the tests call the static functions. `tlsf_t` / `pool_t` clash with any other TLSF header in the same project; the comparison
   harness had to isolate memoman from Conte's TLSF for exactly this reason.
 - [ ] **12. Max block size is a fixed 4 GiB** (`FL_INDEX_MAX = 32`). Step 5, configurable via #20.
-- [ ] **13. `mm_validate` needs ~13 KB of stack.** Step 4. Confirmed: `-fstack-usage` reports 12,960 bytes,
+- [x] **13. `mm_validate` needs ~13 KB of stack.** Fixed in step 4: 64 B, free blocks matched by count and
+  address hash. Confirmed: `-fstack-usage` reports 12,960 bytes,
   tracked as `footprint.stack_mm_validate`.
   The two per-bucket count tables (`phys_counts`, `list_counts`: 25×32 `size_t` each) live on the stack. That
   overflows typical RTOS task stacks (2–8 KB), which is exactly the target audience, and `mm_reset` calls it
   twice. Fix: walk the pools through #19's list and compare per bucket without full tables, or use narrower
   counters.
-- [ ] **14. `mm_reset` doesn't reset.** Step 4. Merged with #21.
+- [x] **14. `mm_reset` doesn't reset.** Fixed in step 4: it drops every allocation, O(pools). Merged with #21.
   It refuses to run if any allocation is live, so it only works when the heap is already empty. With
   immediate coalescing each pool is then already one free block, so it's effectively a leak check that costs
   two O(n) validations. A whole-heap reset only helps a heap that holds nothing persistent (`frame_loop` mixes
@@ -269,7 +288,7 @@ scorecard updated.
   It reports 4,294,967,288, but the largest `mm_malloc` that succeeds (4 GiB pool, binary search) is
   4,227,858,432 (2^32 − 2^26), because good-fit rounding pushes anything above that past the last tier.
   Report the real limit.
-- [ ] **28. Behaviour and complexity contract is undocumented.** Step 4.
+- [x] **28. Behaviour and complexity contract is undocumented.** Done in step 4, in `memoman.h`.
   - O(1): `mm_malloc`, `mm_free`, `mm_memalign`.
   - Not O(1): `mm_realloc` when it moves (O(n) copy), `mm_add_pool` (O(pools) overlap check),
     `mm_remove_pool` (O(blocks) walk), `mm_validate` and `mm_reset` (O(n)).
@@ -280,15 +299,14 @@ scorecard updated.
 
 ### Code quality and testing
 
-- [x] **16. Test header duplicated the internal layout.** Done in step 1: `src/memoman_internal.h` is shared
-  by `memoman.c` and `tests/memoman_test_internal.h`, with machine code unchanged.
-- [ ] **17. Dead and redundant code.** Step 4; feeds G3.
-  - ~~`mm_block_header_sane` and `mm_block_ptr_in_pool` are never called.~~ Deleted with the wasm32 gate.
-  - `block_next_safe`, `split_block` and `block_mark_as_free` take an unused `ctrl`.
-  - `copy_realloc_payload` hand-unrolls fixed-size memcpys, which compilers already do (573 B on wasm32).
-  - `mm_init_in_place` is an exact alias of `mm_create_with_pool`.
-  - The `TLSF_SLI*` / `TLSF_FLI*` alias macros duplicate the real names.
-  - The `#define _GNU_SOURCE` in `memoman.c` is unneeded.
+- [x] **16. Test header duplicated the internal layout.** Done: the definitions live only in `memoman.c`, and
+  the tests compile it into their own translation unit (`tests/test_framework.h`). Step 1 had shared a
+  `src/memoman_internal.h`; step 4 folded it back.
+- [x] **17. Dead and redundant code.** Done in step 4; fed G3.
+  Deleted: `mm_block_header_sane` and `mm_block_ptr_in_pool` (never called), the registry helpers and
+  `block_next_safe` (#19), the unused `ctrl` parameters, `copy_realloc_payload`'s hand-unrolled memcpys,
+  `mm_init_in_place` (an alias of `mm_create_with_pool`), the `TLSF_SLI*` / `TLSF_FLI*` alias macros and
+  `_GNU_SOURCE`.
 - [~] **18. Fuzzing, coverage and compiler annotations.** Done in step 1: `tests/fuzz/fuzz_ops.c` (random
   ops, payload patterns, `mm_validate` every 64 ops, seed replay), run under ASan+UBSan and at `-O2` by
   `make check`.
@@ -304,10 +322,9 @@ scorecard updated.
   - step 1: suites that run 0 tests fail, and the framework self-tests are in `tests/selftest/`;
   - step 3: branch coverage 73% → 85% taken (`test_guards_edge`, `test_validate_corruption`; see step 3).
 
-  Remaining:
-  - **Step 4:** `test_framework.h` redefines the public API as one-argument shims (`mm_malloc(s)`,
-    `mm_destroy()`), so half the tests exercise a fake global API. Migrate them with the #9 renames.
-  - **Step 6:** track branch coverage in CI.
+  - step 4: the one-argument API shims are gone; tests call the real API on an explicit `test_heap`.
+
+  Remaining (step 6): track branch coverage in CI.
 
 ### Packaging
 
@@ -323,8 +340,8 @@ scorecard updated.
   - `make check-wasm` (32-bit wasm32) job.
 
   Remaining (step 6): a short soak and branch-coverage tracking.
-- [~] **27. License and version.** License done: MIT (`LICENSE`), SPDX lines, README section. Remaining
-  (step 4): `MEMOMAN_VERSION_*` macros and a CHANGELOG once the API stabilizes.
+- [x] **27. License and version.** MIT (`LICENSE`), SPDX lines, README section; step 4 added
+  `MEMOMAN_VERSION*` (0.1.0) and `CHANGELOG.md`.
 
 ### Architecture and direction
 
@@ -332,7 +349,7 @@ The core algorithm stays: TLSF 3.1 block layout (8-byte header, prev-phys link i
 two-level bitmaps, immediate coalescing and good-fit rounding are proven and implemented correctly. What
 changes structurally: pool tracking (#19), layout configuration (#20, #36), alignment (#5, #34, #35).
 
-- [ ] **19. Per-allocator pool list.** Step 4; fixes #3; feeds G2 and G3.
+- [x] **19. Per-allocator pool list.** Done in step 4; fixed #3.
   No global state and no fixed pool table. Each pool carries a small header in its own memory with an
   intrusive link to the allocator's next pool, so the allocator can enumerate its pools without a cap.
   - `mm_destroy` becomes a true no-op. Dropping or re-creating an arena can no longer corrupt anything, and

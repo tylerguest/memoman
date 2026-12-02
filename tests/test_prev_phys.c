@@ -1,5 +1,4 @@
 #include "test_framework.h"
-#include "memoman_test_internal.h"
 
 static inline tlsf_block_t* user_to_block_local(void* ptr) { return (tlsf_block_t*)((char*)ptr - BLOCK_START_OFFSET); }
 static inline size_t payload_size(const tlsf_block_t* block) { return block->size & TLSF_SIZE_MASK; }
@@ -10,47 +9,40 @@ static inline tlsf_block_t* block_prev_link_local(const tlsf_block_t* block) {
   return *((tlsf_block_t**)((char*)block - sizeof(void*)));
 }
 
-static tlsf_t make_allocator(uint8_t* backing, size_t bytes) {
-  tlsf_t alloc = mm_create_with_pool(backing, bytes);
+static mm_t make_allocator(uint8_t* backing, size_t bytes) {
+  mm_t alloc = mm_create_with_pool(backing, bytes);
   ASSERT_NOT_NULL(alloc);
   return alloc;
 }
 
 static int test_add_pool_initial_links(void) {
   uint8_t pool[16384] __attribute__((aligned(ALIGNMENT)));
-  tlsf_t alloc = make_allocator(pool, sizeof(pool));
-  (void)alloc;
+  mm_t alloc = make_allocator(pool, sizeof(pool));
+  mm_pool_t hdr = mm_get_pool(alloc);
+  ASSERT_EQ((void*)hdr, (void*)(pool + mm_size()));
+  ASSERT_EQ((void*)hdr->end, (void*)(pool + sizeof(pool)));
 
-  char* pool_mem = (char*)pool + mm_size();
-  size_t pool_bytes = sizeof(pool) - mm_size();
-
-  uintptr_t start_addr = (uintptr_t)pool_mem;
-  uintptr_t aligned_addr = (start_addr + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
-  char* pool_start = (char*)aligned_addr;
-  size_t aligned_bytes = pool_bytes - (aligned_addr - start_addr);
-  char* pool_end = pool_start + aligned_bytes;
-
-  tlsf_block_t* first = (tlsf_block_t*)pool_start;
+  tlsf_block_t* first = pool_first_block(hdr);
   ASSERT(first->size & TLSF_BLOCK_FREE);
   ASSERT(!(first->size & TLSF_PREV_FREE));
 
-  tlsf_block_t* epilogue = (tlsf_block_t*)(pool_end - BLOCK_HEADER_OVERHEAD);
+  tlsf_block_t* epilogue = pool_epilogue(hdr);
   ASSERT_EQ((epilogue->size & TLSF_SIZE_MASK), 0);
   ASSERT_EQ((epilogue->size & TLSF_BLOCK_FREE), 0);
   ASSERT(epilogue->size & TLSF_PREV_FREE);
   ASSERT_EQ(block_prev_link_local(epilogue), first);
 
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
 static int test_free_sets_next_prev_link(void) {
   uint8_t pool[16384] __attribute__((aligned(ALIGNMENT)));
-  tlsf_t alloc = make_allocator(pool, sizeof(pool));
+  mm_t alloc = make_allocator(pool, sizeof(pool));
 
-  void* p1 = (mm_malloc)(alloc, 64);
-  void* p2 = (mm_malloc)(alloc, 64);
+  void* p1 = mm_malloc(alloc, 64);
+  void* p2 = mm_malloc(alloc, 64);
   ASSERT_NOT_NULL(p1);
   ASSERT_NOT_NULL(p2);
 
@@ -58,25 +50,25 @@ static int test_free_sets_next_prev_link(void) {
   tlsf_block_t* b2 = user_to_block_local(p2);
   ASSERT(!(b2->size & TLSF_PREV_FREE));
 
-  (mm_free)(alloc, p1);
+  mm_free(alloc, p1);
   ASSERT(b2->size & TLSF_PREV_FREE);
   ASSERT_EQ(block_prev_link_local(b2), b1);
 
-  (mm_free)(alloc, p2);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, p2);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
 static int test_split_updates_next_links(void) {
   uint8_t pool[16384] __attribute__((aligned(ALIGNMENT)));
-  tlsf_t alloc = make_allocator(pool, sizeof(pool));
+  mm_t alloc = make_allocator(pool, sizeof(pool));
 
-  void* big = (mm_malloc)(alloc, 256);
+  void* big = mm_malloc(alloc, 256);
   ASSERT_NOT_NULL(big);
-  (mm_free)(alloc, big);
+  mm_free(alloc, big);
 
-  void* small = (mm_malloc)(alloc, 64);
+  void* small = mm_malloc(alloc, 64);
   ASSERT_NOT_NULL(small);
 
   tlsf_block_t* used = user_to_block_local(small);
@@ -90,25 +82,25 @@ static int test_split_updates_next_links(void) {
   ASSERT(next->size & TLSF_PREV_FREE);
   ASSERT_EQ(block_prev_link_local(next), remainder);
 
-  (mm_free)(alloc, small);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, small);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
 static int test_realloc_grow_clears_next_prev_free(void) {
   uint8_t pool[16384] __attribute__((aligned(ALIGNMENT)));
-  tlsf_t alloc = make_allocator(pool, sizeof(pool));
+  mm_t alloc = make_allocator(pool, sizeof(pool));
 
-  void* p1 = (mm_malloc)(alloc, 128);
-  void* p2 = (mm_malloc)(alloc, 256);
+  void* p1 = mm_malloc(alloc, 128);
+  void* p2 = mm_malloc(alloc, 256);
   ASSERT_NOT_NULL(p1);
   ASSERT_NOT_NULL(p2);
 
-  (mm_free)(alloc, p2);
+  mm_free(alloc, p2);
 
   void* original = p1;
-  void* grown = (mm_realloc)(alloc, p1, 320);
+  void* grown = mm_realloc(alloc, p1, 320);
   ASSERT_NOT_NULL(grown);
   ASSERT_EQ(grown, original);
 
@@ -123,20 +115,20 @@ static int test_realloc_grow_clears_next_prev_free(void) {
     ASSERT_EQ(block_prev_link_local(next2), next);
   }
 
-  (mm_free)(alloc, grown);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, grown);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 
 static int test_realloc_shrink_sets_next_prev_link(void) {
   uint8_t pool[16384] __attribute__((aligned(ALIGNMENT)));
-  tlsf_t alloc = make_allocator(pool, sizeof(pool));
+  mm_t alloc = make_allocator(pool, sizeof(pool));
 
-  void* p = (mm_malloc)(alloc, 512);
+  void* p = mm_malloc(alloc, 512);
   ASSERT_NOT_NULL(p);
 
-  void* shrunk = (mm_realloc)(alloc, p, 128);
+  void* shrunk = mm_realloc(alloc, p, 128);
   ASSERT_NOT_NULL(shrunk);
   ASSERT_EQ(shrunk, p);
 
@@ -150,9 +142,9 @@ static int test_realloc_shrink_sets_next_prev_link(void) {
   ASSERT(next->size & TLSF_PREV_FREE);
   ASSERT_EQ(block_prev_link_local(next), remainder);
 
-  (mm_free)(alloc, shrunk);
-  ASSERT((mm_validate)(alloc));
-  (mm_destroy)(alloc);
+  mm_free(alloc, shrunk);
+  ASSERT(mm_validate(alloc));
+  mm_destroy(alloc);
   return 1;
 }
 

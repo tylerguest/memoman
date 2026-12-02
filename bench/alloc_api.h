@@ -2,7 +2,7 @@
 /*
 ** The interface every benchmarked allocator implements, one adapter per file
 ** (bench/adapters/). Keeping each allocator in its own translation unit avoids
-** clashes such as memoman and Conte's TLSF both defining `tlsf_t`.
+** clashes between allocators' headers.
 */
 #ifndef BENCH_ALLOC_API_H
 #define BENCH_ALLOC_API_H

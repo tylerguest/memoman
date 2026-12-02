@@ -302,7 +302,7 @@ int main(void) {
     parse_samples(getenv("MM_HIST_RT_PRIO"), MM_HIST_RT_PRIO),
     parse_samples(getenv("MM_HIST_RT_CPU"), MM_HIST_RT_CPU));
 
-  tlsf_t mm = mm_create_with_pool(pool, sizeof(pool));
+  mm_t mm = mm_create_with_pool(pool, sizeof(pool));
   if (!mm) {
     printf("mm_create_with_pool failed\n");
     return 1;

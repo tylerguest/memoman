@@ -27,12 +27,10 @@ OUT=build/check
 BASE="-Wall -Wextra -Werror -std=c99 -Isrc"
 
 # name|reason
-XFAIL=(
-  "tsan:multi_heap|#3: the global pool registry is shared between allocators"
-)
+XFAIL=()
 
 declare -A CONFIG=(
-  [O0]="-O0 -g -DDEBUG_OUTPUT"
+  [O0]="-O0 -g"
   [O2]="-O2 -DNDEBUG"
   [O3lto]="-O3 -flto -DNDEBUG"
   [asan]="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -106,7 +104,7 @@ for cfg in "${CONFIGS[@]}"; do
   echo "[$cfg] building ${#tests[@]} tests"
   build_failed=0
   for t in "${tests[@]}"; do
-    if ! compile "$dir/$t" "${CONFIG[$cfg]}" tests/$t.c src/memoman.c 2>"$dir/$t.build.log"; then
+    if ! compile "$dir/$t" "${CONFIG[$cfg]}" tests/$t.c 2>"$dir/$t.build.log"; then
       result "$cfg:$t:build" 1 "$dir/$t.build.log"
       build_failed=1
     fi
@@ -125,7 +123,7 @@ echo "[selftest] framework must catch broken tests"
 for src in tests/selftest/*.c; do
   t=$(basename "$src" .c)
   log=$OUT/selftest/$t.log
-  if compile "$OUT/selftest/$t" "${CONFIG[O0]}" "$src" src/memoman.c >"$log" 2>&1; then
+  if compile "$OUT/selftest/$t" "${CONFIG[O0]}" "$src" >"$log" 2>&1; then
     timeout 60 "$OUT/selftest/$t" >>"$log" 2>&1
     status=$?
     # Inverted: success means the framework failed to notice the problem.

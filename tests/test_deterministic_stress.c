@@ -102,7 +102,7 @@ static int test_deterministic_stress(void) {
 
     if (op == OP_FREE) {
       if (s->ptr) {
-        mm_free(s->ptr);
+        mm_free(test_heap, s->ptr);
         s->ptr = NULL;
         s->req = 0;
         s->align = 0;
@@ -111,11 +111,11 @@ static int test_deterministic_stress(void) {
     } else if (op == OP_MALLOC) {
       if (!s->ptr) {
         size_t req = pick_size(xorshift32(&rng));
-        void* p = mm_malloc(req);
+        void* p = mm_malloc(test_heap, req);
         if (p) {
-          ASSERT_NOT_NULL(mm_get_pool_for_ptr(sys_allocator, p));
+          ASSERT_NOT_NULL(mm_get_pool_for_ptr(test_heap, p));
           ASSERT(ptr_aligned(p, sizeof(void*)));
-          ASSERT_GE((mm_block_size)(p), req);
+          ASSERT_GE(mm_block_size(p), req);
           s->ptr = p;
           s->req = req;
           s->align = sizeof(void*);
@@ -127,11 +127,11 @@ static int test_deterministic_stress(void) {
       if (!s->ptr) {
         size_t req = pick_size(xorshift32(&rng));
         size_t a = pick_align(xorshift32(&rng));
-        void* p = (mm_memalign)(sys_allocator, a, req);
+        void* p = mm_memalign(test_heap, a, req);
         if (p) {
-          ASSERT_NOT_NULL(mm_get_pool_for_ptr(sys_allocator, p));
+          ASSERT_NOT_NULL(mm_get_pool_for_ptr(test_heap, p));
           ASSERT(ptr_aligned(p, a));
-          ASSERT_GE((mm_block_size)(p), req);
+          ASSERT_GE(mm_block_size(p), req);
           s->ptr = p;
           s->req = req;
           s->align = a;
@@ -143,11 +143,11 @@ static int test_deterministic_stress(void) {
       size_t new_req = pick_size(xorshift32(&rng));
 
       if (!s->ptr) {
-        void* p = mm_realloc(NULL, new_req);
+        void* p = mm_realloc(test_heap, NULL, new_req);
         if (p) {
-          ASSERT_NOT_NULL(mm_get_pool_for_ptr(sys_allocator, p));
+          ASSERT_NOT_NULL(mm_get_pool_for_ptr(test_heap, p));
           ASSERT(ptr_aligned(p, sizeof(void*)));
-          ASSERT_GE((mm_block_size)(p), new_req);
+          ASSERT_GE(mm_block_size(p), new_req);
           s->ptr = p;
           s->req = new_req;
           s->align = sizeof(void*);
@@ -155,7 +155,7 @@ static int test_deterministic_stress(void) {
           fill_pattern(s->ptr, s->req, s->pat);
         }
       } else if (new_req == 0) {
-        void* p = mm_realloc(s->ptr, 0);
+        void* p = mm_realloc(test_heap, s->ptr, 0);
         ASSERT_NULL(p);
         s->ptr = NULL;
         s->req = 0;
@@ -166,13 +166,13 @@ static int test_deterministic_stress(void) {
         size_t old_req = s->req;
         uint8_t old_pat = s->pat;
 
-        void* p = mm_realloc(old, new_req);
+        void* p = mm_realloc(test_heap, old, new_req);
         if (!p) {
           ASSERT(check_pattern(old, old_req, old_pat));
         } else {
-          ASSERT_NOT_NULL(mm_get_pool_for_ptr(sys_allocator, p));
+          ASSERT_NOT_NULL(mm_get_pool_for_ptr(test_heap, p));
           ASSERT(ptr_aligned(p, sizeof(void*)));
-          ASSERT_GE((mm_block_size)(p), new_req);
+          ASSERT_GE(mm_block_size(p), new_req);
 
           size_t preserved = old_req < new_req ? old_req : new_req;
           ASSERT(check_pattern(p, preserved, old_pat));
@@ -187,7 +187,7 @@ static int test_deterministic_stress(void) {
     }
 
     if (((i + 1) & (((size_t)1u << validate_shift) - 1u)) == 0) {
-      if (!mm_validate()) {
+      if (!mm_validate(test_heap)) {
         printf("[FAIL] mm_validate failed at step=%zu seed=0x%08x slots=%zu\n", i, seed, slots_n);
         free(slots);
         return 0;
@@ -196,10 +196,10 @@ static int test_deterministic_stress(void) {
   }
 
   for (size_t i = 0; i < slots_n; i++) {
-    if (slots[i].ptr) mm_free(slots[i].ptr);
+    if (slots[i].ptr) mm_free(test_heap, slots[i].ptr);
   }
 
-  ASSERT(mm_validate());
+  ASSERT(mm_validate(test_heap));
   free(slots);
   return 1;
 }

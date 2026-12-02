@@ -3,7 +3,7 @@
 ** Randomized operation fuzzer.
 **
 ** Each seed creates a heap and runs OPS_PER_SEED random malloc / memalign /
-** realloc / free / add_pool / remove_pool operations. Every live allocation
+** realloc / free / add_pool / remove_pool / reset operations. Every live allocation
 ** carries a byte pattern, so overlap, corruption, lost realloc data,
 ** misalignment and mm_validate failures are all caught. A failure prints the
 ** seed and op index; replay one seed with `fuzz_ops 0 <seed>`.
@@ -72,10 +72,10 @@ static int intact(const slot_t* s) {
 static int run_seed(uint64_t seed, uint8_t* mem, size_t* ops_done, size_t* null_returns) {
   size_t op = 0;
   rs = seed * 0x9E3779B97F4A7C15ull + 1;
-  tlsf_t mm = mm_create_with_pool(mem, mm_size() + POOL_BYTES);
+  mm_t mm = mm_create_with_pool(mem, mm_size() + POOL_BYTES);
   if (!mm) FAIL("mm_create_with_pool failed");
 
-  pool_t extra[NPOOLS] = {0};
+  mm_pool_t extra[NPOOLS] = {0};
   slot_t sl[SLOTS];
   memset(sl, 0, sizeof(sl));
 
@@ -90,10 +90,15 @@ static int run_seed(uint64_t seed, uint8_t* mem, size_t* ops_done, size_t* null_
         extra[i] = mm_add_pool(mm, mem + off, sz);
         if (!extra[i]) FAIL("mm_add_pool failed");
       } else {
-        mm_remove_pool(mm, extra[i]);
-        /* Removal is a no-op while the pool has live blocks. */
-        if (mm_get_pool_for_ptr(mm, (char*)extra[i] + 64) == NULL) extra[i] = 0;
+        /* Removal succeeds exactly when the pool has no live blocks. */
+        int live = 0;
+        for (int j = 0; j < SLOTS; j++) live |= sl[j].p && mm_get_pool_for_ptr(mm, sl[j].p) == extra[i];
+        if (mm_remove_pool(mm, extra[i]) == live) FAIL("mm_remove_pool result disagrees with the pool's live blocks");
+        if (!live) extra[i] = 0;
       }
+    } else if (k == 3 && rnd() % 16 == 0) { /* drop everything at once */
+      mm_reset(mm);
+      memset(sl, 0, sizeof(sl));
     } else if (!s->p) {
       s->n = rsize();
       s->pat = (uint8_t)(rnd() | 1);
@@ -142,8 +147,8 @@ static int run_seed(uint64_t seed, uint8_t* mem, size_t* ops_done, size_t* null_
   }
   if (!mm_validate(mm)) FAIL("mm_validate at teardown");
   for (int i = 1; i < NPOOLS; i++)
-    if (extra[i]) mm_remove_pool(mm, extra[i]);
-  if (!mm_reset(mm)) FAIL("mm_reset of an empty heap failed");
+    if (extra[i] && !mm_remove_pool(mm, extra[i])) FAIL("mm_remove_pool of an empty pool refused");
+  if (!mm_remove_pool(mm, mm_get_pool(mm)) || mm_get_pool(mm)) FAIL("mm_remove_pool of the empty main pool refused");
   mm_destroy(mm);
   *ops_done += op;
   return 1;

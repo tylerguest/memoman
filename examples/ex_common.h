@@ -141,7 +141,7 @@ static void ex_heap_walker(void* ptr, size_t size, int used, void* user) {
   }
 }
 
-static inline ex_heap_t ex_heap_shape(pool_t pool) {
+static inline ex_heap_t ex_heap_shape(mm_pool_t pool) {
   ex_heap_t h;
   memset(&h, 0, sizeof(h));
   mm_walk_pool(pool, ex_heap_walker, &h);
@@ -149,7 +149,7 @@ static inline ex_heap_t ex_heap_shape(pool_t pool) {
 }
 
 /* Prints `"name":{...}` describing the pool's heap shape. */
-static inline void ex_heap_json(const char* name, pool_t pool) {
+static inline void ex_heap_json(const char* name, mm_pool_t pool) {
   ex_heap_t h = ex_heap_shape(pool);
   printf("\"%s\":{\"free_bytes\":%zu,\"used_bytes\":%zu,\"free_blocks\":%zu,\"used_blocks\":%zu,"
          "\"largest_free\":%zu,\"largest_over_free\":%.4f}",

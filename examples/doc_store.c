@@ -36,13 +36,13 @@ typedef struct {
 static uint8_t arena[ARENA_BYTES] __attribute__((aligned(64)));
 static record_t* table[MAX_RECORDS];
 
-static tlsf_t mm;
+static mm_t mm;
 static ex_lat_t lat_malloc, lat_realloc, lat_free, lat_memalign;
 static unsigned long long integrity_errors, alloc_failures;
 static unsigned long long realloc_calls, realloc_in_place;
 static unsigned long long memalign_calls, misaligned;
 static unsigned long long malloc_calls, malloc_align16;
-static pool_t pool;
+static mm_pool_t pool;
 
 /*
 ** Fragmentation cost per call, sampled every SAMPLE_EVERY calls (a heap walk

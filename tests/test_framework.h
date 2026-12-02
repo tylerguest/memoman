@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../src/memoman.h"
+/* The tests compile memoman.c themselves, so they see its internals (layout, constants, static helpers); test
+** binaries don't link it separately. */
+#include "../src/memoman.c"
 
 /* ANSI Color Codes */
 #define COLOR_GREEN   "\033[32m"
@@ -17,44 +19,29 @@
 #define PASS_TAG COLOR_GREEN "[PASS]" COLOR_RESET
 #define FAIL_TAG COLOR_RED "[FAIL]" COLOR_RESET
 
-/* --- Test Instance Helper --- */
-/* Simulates the old global API for tests so we don't have to rewrite them all */
-static tlsf_t _test_allocator = NULL;
-static void* _test_pool = NULL;
-#define TEST_POOL_SIZE (1024 * 1024 * 32) /* 32MB for tests */
+/*
+** The shared test heap: a 32 MiB allocator that TEST_SUITE_BEGIN creates. RUN_TEST checks it with mm_validate
+** after every test, and mm_reset(test_heap) gives a test an empty heap. Tests that need a particular layout
+** create their own instances and validate those themselves.
+*/
+#define TEST_POOL_SIZE (32 * 1024 * 1024)
+static mm_t test_heap = NULL;
+static void* test_heap_mem = NULL;
 
-static inline void _test_init(void) {
-    if (_test_pool) return;
-    _test_pool = malloc(TEST_POOL_SIZE);
-    if (!_test_pool) {
-        fprintf(stderr, "test framework: malloc(%d) for the test pool failed\n", TEST_POOL_SIZE);
-        exit(2);
-    }
-    _test_allocator = mm_create_with_pool(_test_pool, TEST_POOL_SIZE);
-    if (!_test_allocator) {
-        fprintf(stderr, "test framework: mm_create_with_pool on the test pool failed\n");
-        exit(2);
-    }
+static inline void test_heap_create(void) {
+  test_heap_mem = malloc(TEST_POOL_SIZE);
+  test_heap = test_heap_mem ? mm_create_with_pool(test_heap_mem, TEST_POOL_SIZE) : NULL;
+  if (!test_heap) {
+    fprintf(stderr, "test framework: creating the %d-byte test heap failed\n", TEST_POOL_SIZE);
+    exit(2);
+  }
 }
 
-static inline void _test_destroy(void) {
-    if (_test_pool) {
-        if (_test_allocator) mm_destroy(_test_allocator);
-        free(_test_pool); _test_pool = NULL;
-    }
-    _test_allocator = NULL;
+static inline void test_heap_free(void) {
+  free(test_heap_mem);
+  test_heap_mem = NULL;
+  test_heap = NULL;
 }
-
-#define mm_init() _test_init()
-#define mm_destroy() _test_destroy()
-#define mm_malloc(s) (mm_malloc)(_test_allocator, (s))
-#define mm_free(p) (mm_free)(_test_allocator, (p))
-#define mm_realloc(p, s) (mm_realloc)(_test_allocator, (p), (s))
-#define mm_validate() (mm_validate)(_test_allocator)
-#define mm_reset_allocator() do { _test_destroy(); _test_init(); } while(0)
-
-/* Map old global variable names to our test instance */
-#define sys_allocator _test_allocator
 
 /* Test result tracking */
 static int _tests_run __attribute__((unused)) = 0;
@@ -84,7 +71,7 @@ static int _tests_failed __attribute__((unused)) = 0;
 ** own allocator instances must validate those themselves.
 */
 static inline int _test_heap_ok(const char* name) {
-  if (_test_allocator && !(mm_validate)(_test_allocator)) {
+  if (test_heap && !mm_validate(test_heap)) {
     printf(FAIL_TAG " %s: test heap fails mm_validate after the test\n", name);
     return 0;
   }
@@ -139,11 +126,11 @@ static inline const char* _format_size(size_t size, char* buf, size_t buflen) {
 /* Test suite lifecycle */
 #define TEST_SUITE_BEGIN(name) do { \
   printf("\n" COLOR_BOLD "=== %s ===" COLOR_RESET "\n", name); \
-  mm_init(); \
+  test_heap_create(); \
 } while(0)
 
 #define TEST_SUITE_END() do { \
-  mm_destroy(); \
+  test_heap_free(); \
   printf("\n" COLOR_BOLD "=== Results ===" COLOR_RESET "\n"); \
   printf("Passed: " COLOR_GREEN "%d" COLOR_RESET "\n", _tests_passed); \
   printf("Failed: %s%d" COLOR_RESET "\n", _tests_failed > 0 ? COLOR_RED : "", _tests_failed); \
@@ -160,8 +147,5 @@ static inline int _test_exit_code(void) {
 
 #define TEST_MAIN_END() \
   return _test_exit_code()
-
-/* Reset between tests if needed */
-#define TEST_RESET() mm_reset_allocator()
 
 #endif  /* TEST_FRAMEWORK */
