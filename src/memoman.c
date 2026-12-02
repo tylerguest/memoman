@@ -141,11 +141,8 @@ static inline tlsf_block_t* pool_epilogue(mm_pool_t pool) {
 
 static const size_t SMALL_BLOCK_SIZE = (size_t)1 << FL_INDEX_SHIFT;
 static const size_t BLOCK_SIZE_MAX = (size_t)1 << FL_INDEX_MAX;
-/* The largest request: mapping_search rounds a request up to the next size class, so one in the last
-** class's top step would leave the tables. */
-static const size_t ALLOC_SIZE_MAX =
-  (((size_t)1 << FL_INDEX_MAX) - ((size_t)1 << (FL_INDEX_MAX - SL_INDEX_COUNT_LOG2 - 1)) + BLOCK_HEADER_OVERHEAD) /
-    ALIGNMENT * ALIGNMENT - BLOCK_HEADER_OVERHEAD;
+/* The largest request, and the largest block: with its size word it fills the last class exactly. */
+static const size_t ALLOC_SIZE_MAX = ((size_t)1 << FL_INDEX_MAX) - BLOCK_HEADER_OVERHEAD;
 
 /* Compile-time invariants. */
 MM_STATIC_ASSERT((ALIGNMENT & (ALIGNMENT - 1)) == 0, alignment_power_of_two);
@@ -229,8 +226,7 @@ static inline void block_set_prev(tlsf_block_t* block, tlsf_block_t* prev) {
 /*
 ** Mapping functions (size -> (fl, sl)).
 **
-** `mapping_insert` maps a block size to its exact bucket.
-** `mapping_search` rounds up to the next size class then maps.
+** `mapping_insert` maps a block size to its bucket; block_locate_free searches from there.
 */
 static inline void mapping_insert(size_t size, int* fli, int* sli) {
   int fl, sl;
@@ -244,39 +240,6 @@ static inline void mapping_insert(size_t size, int* fli, int* sli) {
   }
   *fli = fl;
   *sli = sl;
-}
-
-static inline void mapping_search(size_t size, int* fli, int* sli) {
-  if (size >= SMALL_BLOCK_SIZE) {
-    const int fl = fls_sizet(size);
-    const size_t round = ((size_t)1 << (fl - SL_INDEX_COUNT_LOG2)) - 1;
-    if (size <= SIZE_MAX - round) size += round;
-  }
-  mapping_insert(size, fli, sli);
-}
-
-static inline tlsf_block_t* search_suitable_block(mm_t ctrl, size_t size, int* fli, int* sli) {
-  mapping_search(size, fli, sli);
-
-  int fl = *fli;
-  int sl = *sli;
-
-  /* Rounding in mapping_search can push a request into a bucket above the
-     largest supported size class; such a request can never be satisfied. */
-  if (fl >= FL_INDEX_COUNT) return NULL;
-
-  unsigned int sl_map = ctrl->sl_bitmap[fl] & (~0U << sl);
-  if (!sl_map) {
-    const unsigned int fl_map = ctrl->fl_bitmap & (~0U << (fl + 1));
-    if (!fl_map) return NULL;
-    fl = ffs_u32(fl_map);
-    *fli = fl;
-    sl_map = ctrl->sl_bitmap[fl];
-  }
-
-  sl = ffs_u32(sl_map);
-  *sli = sl;
-  return ctrl->blocks[fl][sl];
 }
 
 /*
@@ -441,12 +404,23 @@ static void block_trim_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
   }
 }
 
+/* Takes a free block of at least `size` bytes off its list, or returns NULL. Good fit: the first non-empty
+** class from the first one whose every block fits (the request's own class if linear or starting at `size`,
+** else the next). If none, the head of the request's own class may still fit (#6). */
 static tlsf_block_t* block_locate_free(mm_t ctrl, size_t size) {
+  if (size >= BLOCK_SIZE_MAX) return NULL; /* mm_memalign's padded search can exceed every class */
   int fl, sl;
-  tlsf_block_t* block = search_suitable_block(ctrl, size, &fl, &sl);
-  if (block) {
-    remove_free_block_direct(ctrl, block, fl, sl);
+  mapping_insert(size, &fl, &sl);
+  const int up = fl && (size & (((size_t)1 << (fl + MM_ALIGN_SHIFT - 1)) - 1)); /* not the class's smallest */
+  tlsf_block_t* block = ctrl->blocks[fl][sl];
+  unsigned int sl_map = ctrl->sl_bitmap[fl] & ((~0U << sl) << up);
+  if (!sl_map) {
+    const unsigned int fl_map = ctrl->fl_bitmap & (~1U << fl);
+    if (fl_map) sl_map = ctrl->sl_bitmap[fl = ffs_u32(fl_map)];
   }
+  if (sl_map) block = ctrl->blocks[fl][sl = ffs_u32(sl_map)];
+  else if (block_size(block) < size) return NULL; /* an empty list's head is block_null, of size 0 */
+  remove_free_block_direct(ctrl, block, fl, sl);
   return block;
 }
 

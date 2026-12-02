@@ -34,6 +34,8 @@ Fixes and improvements:
 - `mm_validate` uses 56 B of stack (was ~13 KB).
 - Pools whose block would exceed `mm_block_size_max()` are rejected (they corrupted the control structure).
 - `mm_memalign` rejects sizes and alignments near `SIZE_MAX` (they returned a corrupt block).
+- A request no longer fails while the first free block of its own size class is big enough (good fit used to
+  skip that class): the confirmed case, one 5,168-byte free block and `mm_malloc(5168)`, succeeds.
 - Pools may have any size (the end is rounded down to the alignment); only the start must be word-aligned.
 - Compile-time layout options `MEMOMAN_ALIGN`, `MEMOMAN_SL_LOG2` and `MEMOMAN_MAX_BLOCK_LOG2`. For a 64 KiB
   heap the control structure shrinks from 6,288 B to 1,232 B.

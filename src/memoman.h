@@ -59,7 +59,8 @@ mm_pool_t mm_get_pool_for_ptr(mm_t mm, const void* ptr);
 /*
 ** Allocation. mm_malloc, mm_memalign and mm_realloc return NULL for size 0, for sizes above
 ** mm_block_size_max(), and when no free block is large enough. Free blocks are found by size class (good
-** fit), so a request can fail although a free block of exactly its size exists.
+** fit), then by checking the first block of the request's own class; so a request can still fail while a
+** block of its size is free further down a list.
 ** mm_malloc's result is aligned to mm_align_size() (2 * sizeof(size_t) by default: 16 B on 64-bit).
 ** mm_memalign returns NULL unless `align` is a power of two. Above mm_align_size() it pads inside the block,
 **   so it needs a free block up to `align` - mm_align_size() bytes larger than `bytes`.

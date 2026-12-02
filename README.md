@@ -55,8 +55,8 @@ block that is big enough takes a fixed number of operations whatever the heap ho
    size + 2 flags     prev_phys link    (epilogue, size 0)
 ```
 
-`malloc` rounds the request up to the next class boundary ("good fit"), so any block in the class it finds
-fits without searching the list. `free` merges with both physical neighbours at once (immediate
+`malloc` looks from the next class boundary up ("good fit"), so any block in the class it finds fits without
+searching the list; if there is none, it tries the first block of the request's own class. `free` merges with both physical neighbours at once (immediate
 coalescing) and pushes the result onto its class list.
 
 ## Drawbacks
@@ -65,8 +65,8 @@ Measured against the alternatives (see below); the review tracks each one with a
 ([REVIEW.md](REVIEW.md), scorecard).
 
 - **No concurrency.** One allocator per thread, or locking by the caller.
-- **Size-class rounding.** Good fit wastes up to 1/32 of a block, and a request can fail although a block of
-  exactly its size is free (REVIEW #6). There is no small-object fast path: on plain malloc/free dlmalloc is
+- **Size-class rounding.** Good fit can split a larger block than needed, and a request can still fail while
+  a block of its size is free behind another in its class list (rare: 1 in 17,000 failures in `mcu_queue`). There is no small-object fast path: on plain malloc/free dlmalloc is
   about 2x faster and glibc about 4x (glibc uses its own heap and thread cache).
 - **Large default control structure.** 6,288 B on 64-bit, sized for 4 GiB blocks: on the 70 KiB arena
   below usable capacity is ~88% vs ~95% for rlsf. Small heaps should set `MEMOMAN_MAX_BLOCK_LOG2` (and

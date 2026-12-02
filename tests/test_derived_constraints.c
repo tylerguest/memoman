@@ -28,22 +28,9 @@ static int test_split_respects_min_block_size(void) {
   size_t total_free = first->size & TLSF_SIZE_MASK;
   ASSERT_GT(total_free, TLSF_MIN_BLOCK_SIZE + BLOCK_HEADER_OVERHEAD);
 
-  /* Allocate leaving at least TLSF_MIN_BLOCK_SIZE for the remainder.
-   * Note: TLSF mapping_search rounds requests up to the next size class.
-   * To avoid requesting a class larger than the available free block, pick a
-   * request at a size-class boundary (so mapping_search doesn't bump it).
-   */
-  size_t req_split = total_free - BLOCK_HEADER_OVERHEAD - TLSF_MIN_BLOCK_SIZE;
-  req_split &= ~(ALIGNMENT - 1);
-  const size_t small_block_size = (size_t)1 << FL_INDEX_SHIFT;
-  if (req_split >= small_block_size) {
-    int fl = 0;
-    size_t tmp = req_split;
-    while (tmp >>= 1) fl++;
-    const size_t step = (size_t)1 << (fl - SL_INDEX_COUNT_LOG2);
-    req_split &= ~(step - 1);
-  }
-  req_split -= BLOCK_HEADER_OVERHEAD; /* a valid block size just below the boundary, which rounds up onto it */
+  /* Allocate exactly enough to leave a minimum-size remainder: the free block is its class's head, so it is
+  ** found although the request is not on a class boundary (#6). */
+  const size_t req_split = total_free - BLOCK_HEADER_OVERHEAD - TLSF_MIN_BLOCK_SIZE;
   ASSERT_GT(req_split, 0);
 
   void* p = mm_malloc(alloc, req_split);
@@ -53,7 +40,7 @@ static int test_split_respects_min_block_size(void) {
   size_t used_size = used->size & TLSF_SIZE_MASK;
   tlsf_block_t* remainder = (tlsf_block_t*)((char*)used + BLOCK_HEADER_OVERHEAD + used_size);
   ASSERT(remainder->size & TLSF_BLOCK_FREE);
-  ASSERT_GE((remainder->size & TLSF_SIZE_MASK), TLSF_MIN_BLOCK_SIZE);
+  ASSERT_EQ((remainder->size & TLSF_SIZE_MASK), TLSF_MIN_BLOCK_SIZE);
 
   mm_free(alloc, p);
   ASSERT(mm_validate(alloc));
@@ -66,7 +53,7 @@ static int test_split_respects_min_block_size(void) {
   ASSERT_NOT_NULL(alloc2);
 
   void* g1 = mm_malloc(alloc2, 64);
-  void* t = mm_malloc(alloc2, small_block_size - 16); /* 240 on 64-bit */
+  void* t = mm_malloc(alloc2, SMALL_BLOCK_SIZE - 16); /* 240 on 64-bit */
   void* g2 = mm_malloc(alloc2, 64);
   ASSERT_NOT_NULL(g1);
   ASSERT_NOT_NULL(t);
@@ -74,7 +61,7 @@ static int test_split_respects_min_block_size(void) {
 
   tlsf_block_t* t_block = (tlsf_block_t*)((char*)t - BLOCK_START_OFFSET);
   size_t t_size = t_block->size & TLSF_SIZE_MASK;
-  ASSERT_LT(t_size, small_block_size);
+  ASSERT_LT(t_size, SMALL_BLOCK_SIZE);
 
   mm_free(alloc2, t);
   ASSERT(mm_validate(alloc2));

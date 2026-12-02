@@ -29,7 +29,7 @@ How to use this file:
 ## Scorecard
 
 Measured with `make bench-compare` (Ryzen 7 3800X, 70 KiB arena, TSC ticks; lower is better unless stated).
-Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. "Now" is step 5. Update the "now" column after every step that touches the allocator
+Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. "Now" is step 5 plus #6. Update the "now" column after every step that touches the allocator
 (Testing policy).
 
 Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94–106); memoman's stay within
@@ -38,13 +38,13 @@ Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94�
 | Metric | memoman now | rlsf | best other | Target | Goal |
 | --- | ---: | ---: | ---: | ---: | --- |
 | pair cost at 8 B alignment (`align`: mean of range medians) | 76 | 104 | dlmalloc 37 | ≤ 78 | keep |
-| pair cost at 16 B alignment (`align`) | 75 | 103 | o1heap 85 | ≤ 82 | G1 |
+| pair cost at 16 B alignment (`align`) | 76 | 103 | o1heap 85 | ≤ 82 | G1 |
 | pair cost at 32 B alignment (`align`) | 102 (101–105) | 102 | o1heap 83 | ≤ rlsf | G1 |
 | arena filled before first failure, 256–4095 B requests (`capacity`; higher is better); small layout | 94.9–95.4% (default 87.1–88.8%) | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
 | control structure, 64-bit, small layout (max block 2^17, 16 classes/tier) | 1,368 B (default 6,288 B) | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB | G2 |
-| code linked for init/alloc/free (`codesize.json`) | 2,067 B | 1,346 B | umm 860 B | ≤ 1,600 B | G3 |
-| the same on wasm32 (`codesize_wasm.json`) | 2,728 B | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
-| single-call allocate p99.9 (`tail`) | 234 | 156 | o1heap/glibc 117–156 | ≤ rlsf | G4 |
+| code linked for init/alloc/free (`codesize.json`) | 2,131 B | 1,346 B | umm 860 B | ≤ 1,600 B | G3 |
+| the same on wasm32 (`codesize_wasm.json`) | 2,786 B | 1,153 B | umm 1,202 B | ≤ 1,600 B | G3 |
+| single-call allocate p99.9 (`tail`) | 195 (195–234) | 156 | o1heap/glibc 117–156 | ≤ rlsf | G4 |
 
 Already ahead: faster than Conte's TLSF in every size range, and faster than rlsf at natural alignment
 (76 vs ~100 ticks per pair; allocate 65 vs 68, free 48 vs 50 in the split experiment). Single-call tails beat
@@ -84,7 +84,7 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
 
   On wasm32 the gap is wider: 3,319 B vs rlsf 1,153 B (2.9x, against 1.75x on x86-64).
   After #19 (step 4): 2,179 B, wasm32 3,077 B; `mm_add_pool` 363 → 200 B.
-  After #35 (step 5): 2,067 B, wasm32 2,728 B.
+  After #35 (step 5): 2,067 B, wasm32 2,728 B. After #6 (step 6): 2,131 B, wasm32 2,786 B.
   *Done when:* ≤ 1,600 B on x86-64 `-O2` and on wasm32.
 - [ ] **G4. Worst case is our pitch but not yet shown.** Step 7 (#22).
   `tail` mode, allocate p50/p99/p99.9: memoman 117/195/234, rlsf 78/156/156, o1heap 78/117/156, Conte
@@ -222,7 +222,7 @@ scorecard updated.
   - CI additions (#11: 32-bit build, short soak, branch coverage);
   - debug mode with sanitizer/Valgrind hooks (#7, #24, #29);
   - stats and lock hooks (#8, #25);
-  - exact-fit fallback (#6);
+  - exact-fit fallback (#6), done;
   - header annotations and a libFuzzer entry point (rest of #18).
 
   *Tests:* debug mode catches double free and poisoned-memory access (expected-failure tests); stats match a
@@ -270,7 +270,11 @@ scorecard updated.
   50% of results are not 16-aligned (`malloc_align16_pct`: frame_loop 50.1%, doc_store 46.2%).
   That's unsafe as a malloc replacement for SSE types and `long double` (`max_align_t` = 16). Default to
   16 on 64-bit, with 8 as a configuration option (#20).
-- [ ] **6. Good-fit rounding fails requests that would fit.** Step 6. Confirmed.
+- [x] **6. Good-fit rounding fails requests that would fit.** Fixed in step 6: when good fit finds nothing,
+  `block_locate_free` takes the head of the request's own class if it fits. The search now maps the size once
+  (`mapping_insert`, then one class up unless the size is its class's smallest); `mapping_search` is gone.
+  Code +64 B (wasm32 +58 B), speed unchanged; `mcu_queue` failures with a big-enough block 214 → 1, usable
+  96.9% → 98.1%. `test_regress_exact_fit` (every block size to 8 KiB, 5168 among them) failed before. Confirmed:
   With one 5168-byte free block, `malloc(5168)` fails and `malloc(5048)` succeeds. This is a standard TLSF
   trait. Optional O(1) fix: on search failure, check the head of the exact `mapping_insert` bucket.
   *Measured:* at pool saturation only ~0.6% of failed requests had a big-enough block (3,625 of 636,587
