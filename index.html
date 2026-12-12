@@ -47,8 +47,7 @@
   .grid.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
   .grid .card { display: flex; flex-direction: column; }
-  .reference-charts img { display: block; width: 100%; height: auto; background: #fff; border-radius: 6px; }
-  .reference-charts a { display: block; margin-top: auto; }
+  .reference-charts .chart { height: clamp(260px, 23vh, 350px); }
   .card h3 { font-size: 16px; margin: 0 0 3px; font-weight: 650; }
   .card p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
   .chart { position: relative; height: clamp(220px, 19vh, 285px); margin-top: auto; }
@@ -108,7 +107,7 @@
     <p class="sub">Deterministic for a given allocator version: any change here is real.</p>
     <div class="grid">
       <div class="card"><h3>mcu_queue: 64 KiB arena</h3><p>control structure vs usable share of the arena (%)</p><div class="chart"><canvas id="mcu_foot"></canvas></div></div>
-      <div class="card"><h3>mcu_queue: allocation failures</h3><p>failed % of attempts, and % of failures where a big-enough block existed (good-fit rounding)</p><div class="chart"><canvas id="mcu_fail"></canvas></div></div>
+      <div class="card"><h3>mcu_queue: allocation failures</h3><p id="mcu_fail_details">Failures as a share of packet allocation attempts.</p><div class="chart"><canvas id="mcu_fail"></canvas></div></div>
       <div class="card"><h3>realloc in place</h3><p>% of reallocs that grew without moving</p><div class="chart"><canvas id="inplace"></canvas></div></div>
       <div class="card"><h3>Fragmentation</h3><p>largest free block / total free at end (1.0 = one free block)</p><div class="chart"><canvas id="frag"></canvas></div></div>
       <div class="card"><h3>malloc alignment</h3><p>% of mm_malloc results that are 16-byte aligned (target 100, #5)</p><div class="chart"><canvas id="align16"></canvas></div></div>
@@ -145,35 +144,35 @@
     </div>
     <section aria-labelledby="measured-performance">
       <h2 id="measured-performance">Measured performance</h2>
-      <p class="sub">Reference benchmarks from the README. These charts use the machine and layout listed in each figure and stay the same when you switch branches. Select a chart to view it at full size.</p>
+      <p class="sub">Reference benchmarks from the README. These results stay fixed when you switch branches. Select a legend entry to toggle its series.</p>
       <div class="grid pair reference-charts">
         <div class="card">
-          <h3>Plain malloc/free</h3>
-          <a href="bench/time_natural.svg"><img src="bench/time_natural.svg" alt="Free and allocate pair cost by request size, at natural alignment" loading="lazy"></a>
+          <h3>Plain malloc/free</h3><p>Median pair cost by request size. Hover for p10 and p90.</p>
+          <div class="chart"><canvas id="ref-natural" role="img" aria-label="Plain malloc/free"></canvas></div>
         </div>
         <div class="card">
-          <h3>Mixed alignment</h3>
-          <a href="bench/time_mixed.svg"><img src="bench/time_mixed.svg" alt="Free and allocate pair cost by request size, with mixed alignment" loading="lazy"></a>
+          <h3>Mixed alignment</h3><p>Median pair cost by request size. Hover for p10 and p90.</p>
+          <div class="chart"><canvas id="ref-mixed" role="img" aria-label="Mixed alignment"></canvas></div>
         </div>
         <div class="card">
-          <h3>Cost by alignment</h3>
-          <a href="bench/align.svg"><img src="bench/align.svg" alt="Median pair cost at 8, 16, and 32 byte alignment" loading="lazy"></a>
+          <h3>Cost by alignment</h3><p>Mean of the request-range medians. An asterisk marks allocators that ignore the requested alignment.</p>
+          <div class="chart"><canvas id="ref-align" role="img" aria-label="Cost by alignment"></canvas></div>
         </div>
         <div class="card">
-          <h3>Usable capacity</h3>
-          <a href="bench/capacity.svg"><img src="bench/capacity.svg" alt="Share of the arena filled before the first allocation failure" loading="lazy"></a>
+          <h3>Usable capacity</h3><p>Share of the arena filled before the first allocation failure.</p>
+          <div class="chart"><canvas id="ref-capacity" role="img" aria-label="Usable capacity"></canvas></div>
         </div>
         <div class="card">
-          <h3>Single allocation latency</h3>
-          <a href="bench/tail.svg"><img src="bench/tail.svg" alt="Allocation latency percentiles during churn" loading="lazy"></a>
+          <h3>Single allocation latency</h3><p>Percentiles during churn.</p>
+          <div class="chart"><canvas id="ref-tail" role="img" aria-label="Single allocation latency"></canvas></div>
         </div>
         <div class="card">
-          <h3>Code size on x86-64</h3>
-          <a href="bench/size.svg"><img src="bench/size.svg" alt="Linked code size for initialization, allocation, and free on x86-64" loading="lazy"></a>
+          <h3>Code size on x86-64</h3><p>Linked bytes for initialization, allocation, and free.</p>
+          <div class="chart"><canvas id="ref-size" role="img" aria-label="Code size on x86-64"></canvas></div>
         </div>
         <div class="card">
-          <h3>Code size on WebAssembly</h3>
-          <a href="bench/size_wasm.svg"><img src="bench/size_wasm.svg" alt="Linked code size for initialization, allocation, and free on wasm32" loading="lazy"></a>
+          <h3>Code size on WebAssembly</h3><p>Linked bytes for initialization, allocation, and free.</p>
+          <div class="chart"><canvas id="ref-size-wasm" role="img" aria-label="Code size on WebAssembly"></canvas></div>
         </div>
       </div>
     </section>
@@ -300,14 +299,20 @@ function render(branch) {
     { label: "control %", value: (r) => ex(r, "mcu_queue")?.control_pct },
     { label: "usable %", value: (r) => ex(r, "mcu_queue")?.usable_pct },
   ], { max: 100 });
+  const latestMcu = ex(runs[runs.length - 1], "mcu_queue");
+  const formatCount = (count) => count.toLocaleString();
+  document.getElementById("mcu_fail_details").textContent = latestMcu?.fail_capacity != null
+    ? `Latest run: ${formatCount(latestMcu.fail_capacity)} capacity, ${formatCount(latestMcu.fail_fragmentation)} fragmentation, ${formatCount(latestMcu.fail_block_existed)} search misses. Chart shows % of attempts.`
+    : "Failures as a share of packet allocation attempts. The capacity and fragmentation split is unavailable for this run.";
+  const attemptPct = (key) => (run) => {
+    const e = ex(run, "mcu_queue");
+    return e?.alloc_attempts && e[key] != null ? 100 * e[key] / e.alloc_attempts : null;
+  };
   lineChart("mcu_fail", [
-    { label: "failed %", value: (r) => ex(r, "mcu_queue")?.fail_pct },
-    { label: "block existed, % of failures", value: (r) => {
-      const e = ex(r, "mcu_queue");
-      if (!e) return null;
-      const f = (e.fail_out_of_memory || 0) + (e.fail_block_existed || 0);
-      return f ? (100 * e.fail_block_existed) / f : 0;
-    } },
+    { label: "total", value: (r) => ex(r, "mcu_queue")?.fail_pct },
+    { label: "capacity", value: attemptPct("fail_capacity") },
+    { label: "fragmentation", value: attemptPct("fail_fragmentation") },
+    { label: "search miss", value: attemptPct("fail_block_existed") },
   ]);
   lineChart("inplace", [
     { label: "frame_loop", value: (r) => ex(r, "frame_loop")?.realloc_in_place_pct },
@@ -400,5 +405,6 @@ async function main() {
 }
 main();
 </script>
+<script src="reference-charts.js" defer></script>
 </body>
 </html>
