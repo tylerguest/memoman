@@ -7,7 +7,8 @@ It targets real-time and embedded workloads where predictability matters more th
 
 ## Design Goals
 
-- O(1) malloc/free/memalign/realloc on the hot path (bounded by FL/SL bitmap sizes).
+- O(1) malloc, free, memalign, and in-place realloc. A moving realloc takes time proportional to the
+  number of bytes copied.
 - Caller-owned memory only; no OS allocations in the core allocator.
 - TLSF-style block layout with immediate coalescing and correct `prev_phys` linkage.
 
@@ -26,8 +27,9 @@ It targets real-time and embedded workloads where predictability matters more th
 ## Constraints
 
 - `mm_create()` and `mm_create_with_pool()` require control buffers aligned to `sizeof(size_t)`.
-- `mm_add_pool()` requires `mem` aligned to `sizeof(size_t)`; any size is accepted and rounded down.
-- Pools must be large enough for allocator overhead and at least one minimum block.
+- `mm_add_pool()` requires `mem` aligned to `sizeof(size_t)` and rounds the end down. Pools must fit the
+  configured size limit and leave room for overhead and a minimum block. The supplied range must be
+  disjoint from the control buffer, and the rounded range must be disjoint from registered pools.
 - All state lives in the caller's memory: the control structure and a 2-word header at the start of each pool.
   `mm_destroy()` does nothing, and an arena can be dropped or re-created at any time.
 - Not thread-safe per instance: there is no internal locking. Separate instances are independent and can be used
@@ -132,6 +134,12 @@ make check-wasm             # unit tests + fuzz in every layout as 32-bit wasm32
 make debug                  # tests with debug symbols (no separate allocator mode)
 make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N for time mode)
 ```
+
+Run `make coverage` with GCC, gcov, Python 3, and gcovr available on your path
+(CI uses gcovr 8.8). It reports branch coverage of `src/memoman.c` across the
+default unit suite. Open `build/coverage/report/index.html` for the annotated
+source. CI publishes the report as a coverage artifact and shows the summary
+on the run page.
 
 ## Using It
 

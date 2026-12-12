@@ -181,3 +181,8 @@ run: $(TEST_BINS)
 		echo "$$failed test(s) failed"; \
 		exit 1; \
 	fi
+
+# GCC branch coverage of the allocator across the unit tests.
+.PHONY: coverage
+coverage:
+	+@bash scripts/coverage.sh

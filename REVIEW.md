@@ -17,9 +17,10 @@ How to use this file:
 - Branch `review-fixes`. Steps 0–5 and 6a (code size) are done; step 6 is under way (#6, #10 and the 32-bit
   CI build done).
 - No open memory-safety bugs: #1, #2 and #3 are fixed with regression tests.
-- Gate: `make check` passes (390 checks, no expected failures): the default layout, four other configurations
+- Gate: `make check` passes (391 checks, no expected failures): the default layout, four other configurations
   (`scripts/layouts.sh`) and native 32-bit x86 under ASan+UBSan (`m32`; needs gcc-multilib, which CI installs).
-  Branch coverage of `memoman.c` by the unit tests: 84.8% taken at step 3 (73% at the baseline).
+  Branch coverage of `memoman.c` by the default unit suite: 254/288 branches taken (88.2%, GCC 15).
+  CI publishes the annotated coverage report.
   `make check-wasm` runs the unit tests and fuzzer in every configuration as 32-bit wasm32 (224 checks), in CI too.
   CI runs `make check` and the comparison on every push, and publishes the results dashboard
   (<https://tylerguest.github.io/memoman/>).
@@ -30,8 +31,8 @@ How to use this file:
 ## Scorecard
 
 Measured with `make bench-compare` (Ryzen 7 3800X, 70 KiB arena, TSC ticks; lower is better unless stated).
-Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. "Now" is after #6
-and #10. Update the "now" column after every step that touches the allocator (Testing policy).
+Each row comes from one bench mode: `docs/bench/stress_<mode>.json` and `codesize.json`. Code size includes the #41 control-buffer overlap guard. Timing rows retain the baseline measured before
+#41, which only changes pool registration.
 
 Each allocator runs in a configuration sized for the arena: rlsf as `Tlsf<u16, u16, 12, 16>` (its own
 benchmark's), memoman with the matching layout (max block 2^17, 16 classes per tier). Until #10 the
@@ -52,7 +53,7 @@ Competitors' timings move up to ~10% between runs (rlsf's 8 B cost has read 94�
 | arena filled before first failure, 256–4095 B requests (`capacity`; higher is better) | 94.9–95.4% (87.1–88.8%) | 94.0–94.9% | umm 98.5–98.9% | ≥ 94% | G2 |
 | control structure, 64-bit | 1,368 B (6,288 B) | 1,568 B | o1heap/umm ~0 | ≤ 2 KiB | G2 |
 | code linked for init/alloc/free (`codesize.json`) | 1,891 B (2,131 B at 5011f28) | 1,346 B | umm 860 B | ≤ 1.4× rlsf, no speed loss | G3 |
-| the same on wasm32 (`codesize_wasm.json`) | 1,689 B (2,617 B at 5011f28) | 1,153 B | umm 1,202 B | ≤ 1.4× rlsf, no speed loss | G3 |
+| the same on wasm32 (`codesize_wasm.json`) | 1,710 B (2,617 B at 5011f28) | 1,153 B | umm 1,202 B | ≤ 1.4× rlsf, no speed loss | G3 |
 | single-call allocate p99.9 (`tail`) | 195 (195–234) | 156 | o1heap/glibc 117–156 | ≤ rlsf | G4 |
 
 Already ahead: faster than Conte's TLSF in every size range, and faster than rlsf at natural alignment
@@ -127,7 +128,7 @@ between builds (memoman 620–1,170), so the scorecard tracks p99.9.
   (fill before first failure per size range) and per-call tails (p99/p99.9/p99.99). The deterministic bench
   metrics (code bytes, control bytes, fill %) go on the dashboard ("Against the competition") and into the
   CI metric diff.
-- [ ] **G6. Raw speed vs dlmalloc** (research). Step 7, after G1–G3.
+- [ ] **G6. Raw speed vs dlmalloc** (research). Optional in step 8.
   dlmalloc allocates in 28 ticks vs our 65 on plain malloc; its exact-size small bins usually avoid a split.
   This isn't a TLSF goal on its own (dlmalloc's tails are 2x ours). Try two experiments: rlsf's branchless
   mapping (no small-block linear region), and skipping the split when the remainder would land in the same
@@ -321,25 +322,22 @@ scorecard updated.
   6. `inline(never)` on wasm32 (done, 1d).
   Copying 1–3 and 5 would trade away what memoman leads on (speed, memory per block, a checked API). 4 costs
   6% at `-O2`; a variant only for `-Os` builds was declined: one memoman, one build.
-- [ ] **Step 6. Packaging and features.**
-  - library target (#10), done;
-  - CI additions (#11: 32-bit build done; short soak, branch coverage);
-  - debug mode with sanitizer/Valgrind hooks (#7, #24, #29);
-  - stats and lock hooks (#8, #25);
-  - exact-fit fallback (#6), done;
-  - header annotations and a libFuzzer entry point (rest of #18).
-
-  *Tests:* debug mode catches double free and poisoned-memory access (expected-failure tests); stats match a
-  physical walk; lock hooks are called in pairs; exact-fit succeeds on the confirmed 5168-byte case.
-- [ ] **Step 7. Worst case and fragmentation (G4, G6).** Run once the malloc/free paths are final:
-  - documented WCET bounds and adversarial benchmarks (#22);
-  - fragmentation metrics in the comparison (#30);
-  - the G6 experiments.
-- [ ] **Step 8. Footprint verification and growth.**
-  - run on 32-bit and a Cortex-M class target, and add the Cortex-M comparison (#23);
-  - optional: split oversized pools (#37), grow pools in place (#38), layers on top of the core such as
-    auto-growth and an `LD_PRELOAD` shim (#39);
-  - milestone: count real programs that run under the `malloc` drop-in shim.
+- [x] **Step 6. Correctness, API contract and CI.**
+  - reject pools overlapping the allocator's control buffer (#41) and test adjacent ranges;
+  - clarify moving `mm_realloc` complexity and match the dashboard's code-size target to G3;
+  - CI reports branch coverage (#11), runs the short soak, and includes the native 32-bit build.
+  - already shipped on this branch: library target (#10) and exact-fit fallback (#6).
+- [ ] **Step 7. Worst case and footprint on an MCU class target (G4).**
+  - extend the timing harness with explicit search, alignment and coalescing cases, and document analytical
+    operation bounds separately from measured latency (#22);
+  - distinguish capacity, fragmentation and search misses under churn (#30);
+  - run the tests on Cortex-M under QEMU and measure linked ARM code size (#23). Hardware cycle timing
+    follows when a board is available.
+- [ ] **Step 8. Optional diagnostics, integration and performance work.**
+  - debug mode and sanitizer/Valgrind hooks (#7, #24, #29), stats and lock hooks (#8, #25), and
+    header annotations and a libFuzzer entry point (#18), prioritized by integration needs;
+  - raw speed experiments (G6), oversized pool splitting (#37), in-place growth (#38), and
+    allocator wrappers (#39) when a workload justifies them.
 
 ## Items
 
@@ -365,6 +363,11 @@ scorecard updated.
   - Independent per-thread instances race on the shared list (confirmed: ThreadSanitizer reports
     `pool_registry_add` on every run; the `tsan:multi_heap` XFAIL in `make check`).
 
+- [x] **41. A pool can overlap its allocator's control buffer.** Step 6. The existing pool-list
+  check only covers registered pools. Reject control-buffer overlap before writing pool metadata.
+  The regression in `test_pools` covers both ends of the control buffer and accepts adjacent pools. The
+  guard leaves x86-64 linked code size at 1,891 B and adds 21 B on wasm32 (1,689 → 1,710 B).
+
 ### Correctness and usability
 
 - [x] **4. Pool sizes are not rounded down.** Fixed in step 5: any size, end rounded down; start word-aligned.
@@ -383,10 +386,10 @@ scorecard updated.
   trait. Optional O(1) fix: on search failure, check the head of the exact `mapping_insert` bucket.
   *Measured:* at pool saturation only ~0.6% of failed requests had a big-enough block (3,625 of 636,587
   uniform; 329 of 46,563 mixed; 0 for power-of-two sizes); in `mcu_queue` it's 59 of 26,566. Low priority.
-- [~] **7. Silent failures and no debug mode.** Return value done in step 4; debug mode is step 6 (with #24).
+- [~] **7. Silent failures and no debug mode.** Return value done in step 4; debug mode is optional in step 8 (with #24).
   ~~`mm_remove_pool` returns `void`, so a refused removal is invisible.~~ It returns 1/0. Add an opt-in debug build with O(1)
   checks: double free ("block already free" in `mm_free`), and realloc/free of a block that isn't in use.
-- [ ] **8. API gaps.** Step 6, with #25.
+- [ ] **8. API gaps.** Step 8, with #25.
   `mm_calloc`; `posix_memalign` / `aligned_alloc`-style wrappers; stats (free bytes, and the largest free
   block, which is O(1) from the bitmaps); optional lock hooks for shared instances.
 - [x] **9. Symbol hygiene.** Done in step 4: typed `mm_t` / `mm_pool_t`; the test hooks are gone.
@@ -434,7 +437,7 @@ scorecard updated.
 - [~] **18. Fuzzing, coverage and compiler annotations.** Done in step 1: `tests/fuzz/fuzz_ops.c` (random
   ops, payload patterns, `mm_validate` every 64 ops, seed replay), run under ASan+UBSan and at `-O2` by
   `make check`.
-  Remaining (step 6):
+  Remaining (step 8):
   - a libFuzzer/AFL entry point;
   - `__attribute__((malloc, alloc_size, alloc_align, warn_unused_result))` behind a portability macro, plus
     an export/visibility macro.
@@ -448,7 +451,7 @@ scorecard updated.
 
   - step 4: the one-argument API shims are gone; tests call the real API on an explicit `test_heap`.
 
-  Remaining (step 6): track branch coverage in CI.
+  CI tracks branch coverage with `make coverage` (#11).
 
 ### Packaging
 
@@ -459,7 +462,7 @@ scorecard updated.
   mode with clang-cl. No CMake: one source file is simpler to add to a CMake build than a package. Was:
   There's no `libmemoman.a` target (though `.gitignore` expects one), no install, and no CMake or
   pkg-config. `__builtin_clz*` blocks MSVC builds.
-- [~] **11. CI.** 32-bit build done in step 6 (`m32` in `make check`, plus wasm32). Done in step 1:
+- [x] **11. CI.** 32-bit build done in step 6 (`m32` in `make check`, plus wasm32). Done in step 1:
   - `make check` (unit tests at `-O0`/`-O2`/`-O3 -flto`, ASan+UBSan, TSan, fuzz, framework self-tests,
     examples) locally and in GitHub Actions on every push;
   - the results dashboard, which flags deterministic-metric changes;
@@ -467,7 +470,8 @@ scorecard updated.
 
   - `make check-wasm` (32-bit wasm32) job.
 
-  Remaining (step 6): a short soak and branch-coverage tracking.
+  A 10-second soak now runs in `make check` and writes `build/check/soak.log`.
+  CI runs `make coverage` and uploads the allocator branch report without a minimum coverage threshold.
 - [x] **27. License and version.** MIT (`LICENSE`), SPDX lines, README section; step 4 added
   `MEMOMAN_VERSION*` (0.1.0) and `CHANGELOG.md`.
 
@@ -508,12 +512,12 @@ changes structurally: pool tracking (#19), layout configuration (#20, #36), alig
   32-bit runs on wasm32 (`make check-wasm`). It compiles cleanly for Cortex-M4 and M0 (no libgcc
   calls for clz/ctz). Remaining: the tests under QEMU on Cortex-M, `arm-none-eabi` code size in the
   comparison, and a cycle-timed run on hardware (rlsf's published numbers are from an STM32F401).
-- [ ] **24. Opt-in debug mode.** Step 6, carried by #7, with #29.
-- [ ] **25. Statistics and lock hooks for ISR/RTOS integration.** Step 6, carried by #8.
+- [ ] **24. Opt-in debug mode.** Step 8, carried by #7, with #29.
+- [ ] **25. Statistics and lock hooks for ISR/RTOS integration.** Step 8, carried by #8.
 - [x] **26. External comparison.** Done as `bench/` (#33): Conte TLSF, rlsf, o1heap, umm_malloc, dlmalloc
   (mspace) and glibc malloc, downloaded at build time from pinned, checksummed versions. The remaining
   modes are G5; Cortex-M is #23.
-- [ ] **29. Sanitizer and Valgrind integration.** Step 6, part of the debug mode.
+- [ ] **29. Sanitizer and Valgrind integration.** Step 8, part of the debug mode.
   User pools are one big buffer, so ASan and Valgrind can't see heap overflows or use-after-free in the
   caller's code. With debug support built in, poison free blocks and headers (`ASAN_POISON_MEMORY_REGION`)
   and annotate allocations (`VALGRIND_MALLOCLIKE_BLOCK` / `FREELIKE_BLOCK`).

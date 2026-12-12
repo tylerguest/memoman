@@ -51,6 +51,28 @@ jobs:
           path: build/check/
           if-no-files-found: warn
 
+      - name: Allocator branch coverage
+        run: |
+          python3 -m venv "$RUNNER_TEMP/memoman-coverage"
+          "$RUNNER_TEMP/memoman-coverage/bin/pip" install 'gcovr==8.8'
+          PATH="$RUNNER_TEMP/memoman-coverage/bin:$PATH" make coverage
+          {
+            echo '### Allocator branch coverage'
+            echo '```text'
+            cat build/coverage/report/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ github.sha }}
+          path: |
+            build/coverage/report/
+            build/coverage/tests.log
+          if-no-files-found: warn
+
       - name: Fetch comparison metrics
         if: always()
         continue-on-error: true
