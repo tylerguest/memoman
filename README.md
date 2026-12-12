@@ -167,6 +167,26 @@ make examples                                   # all examples, built into examp
 
 Pin benchmark runs to one CPU (`taskset -c N`) for stable numbers.
 
+### Bounded allocator paths
+
+`make wcet` builds a harness that checks higher-tier search, same-bin fallback, padded alignment,
+and coalescing with two free neighbors. It times the allocator call and checks the resulting heap
+outside the timed interval. On the 16 B natural alignment build it also reports batched 256 B
+allocation and free timings for matched natural and padded 32 B requests. The reported
+percentiles and maxima include timer overhead and can
+vary with scheduling. A measured maximum is an observation for that run.
+
+The source gives these bounds on work for a fixed build, independent of the number of pools or
+live blocks:
+
+| Operation | Work bound |
+| --- | --- |
+| `mm_malloc` | Map the request once, scan at most two bitmap words for set bits, and remove one list head. Split at most once and insert the remainder. The fallback inspects only the request bin head. |
+| `mm_memalign` | At natural alignment, use `mm_malloc`. Otherwise search once with worst-case padding included, split at most once, and store a back-pointer if padding was needed. |
+| `mm_free` | Inspect both physical neighbors, remove and merge at most two free blocks, and insert one block. |
+| `mm_realloc` in place | Inspect the next block, absorb it if needed, and split at most once. A new remainder can merge with its next neighbor once before insertion. |
+| Moving `mm_realloc` | Allocate and free with the bounds above, plus a copy of up to the smaller of the old usable size and new request. |
+
 ### Results dashboard
 
 Every push runs the unit tests and the example workloads in GitHub Actions

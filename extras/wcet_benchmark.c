@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "../src/memoman.h"
+/* Inspect free-list and physical block state outside timed regions. */
+#include "../src/memoman.c"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -241,22 +242,59 @@ static int run_bench_fn(bench_ctx_t* ctx, const bench_case_t* bench, uint64_t* s
   return 0;
 }
 
-static int bench_malloc_worst(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+static int bench_malloc_higher_tier(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  const size_t request = 40;
+  int request_fl, request_sl;
+  mapping_insert(align_size(request), &request_fl, &request_sl);
+
   for (size_t i = 0; i < count; i++) {
-    if (!reset_checked(ctx, "malloc_worst")) return 0;
+    if (!reset_checked(ctx, "malloc_higher_tier")) return 0;
+    mm_t heap = ctx->alloc;
+    tlsf_block_t* first = pool_first_block(mm_get_pool(heap));
+    int free_fl, free_sl;
+    mapping_insert(block_size(first), &free_fl, &free_sl);
+    if (free_fl <= request_fl || heap->fl_bitmap != (1u << free_fl) ||
+        heap->sl_bitmap[request_fl] || heap->blocks[free_fl][free_sl] != first) return 0;
 
     uint64_t start = now_ns();
-    void* p = ctx->api->malloc_fn(ctx->alloc, 40u);
+    void* p = ctx->api->malloc_fn(ctx->alloc, request);
     uint64_t end = now_ns();
 
-    if (!p) return 0;
-    sink ^= (uintptr_t)p;
+    if (p != block_to_user(first)) return 0;
     samples[i] = end - start;
-
     ctx->api->free_fn(ctx->alloc, p);
+    if (!validate_checked(ctx, "malloc_higher_tier")) return 0;
   }
+  return 1;
+}
 
-  return validate_checked(ctx, "malloc_worst");
+static int bench_malloc_same_bin_fallback(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  static uint8_t control[sizeof(struct mm_allocator)] __attribute__((aligned(64)));
+  static uint8_t arena[8192] __attribute__((aligned(64)));
+  const size_t size = align_size(4096);
+  tlsf_block_t* first = pool_first_block((mm_pool_t)arena);
+  const size_t bytes = (uintptr_t)first - (uintptr_t)arena + 2 * BLOCK_HEADER_OVERHEAD + size;
+  int fl, sl;
+  mapping_insert(size, &fl, &sl);
+  /* A request inside the class rounds up during good-fit search. */
+  if (!fl || !(size & (((size_t)1 << (fl + MM_ALIGN_SHIFT - 1)) - 1))) return 0;
+
+  mm_t heap = mm_create(control);
+  if (!heap || !mm_add_pool(heap, arena, bytes)) return 0;
+  for (size_t i = 0; i < count; i++) {
+    if (heap->fl_bitmap != (1u << fl) || heap->sl_bitmap[fl] != (1u << sl) ||
+        heap->blocks[fl][sl] != first || block_size(first) != size) return 0;
+
+    uint64_t start = now_ns();
+    void* p = ctx->api->malloc_fn(heap, size);
+    uint64_t end = now_ns();
+
+    if (p != block_to_user(first) || heap->fl_bitmap) return 0;
+    samples[i] = end - start;
+    ctx->api->free_fn(heap, p);
+    if (!mm_validate(heap)) return 0;
+  }
+  return 1;
 }
 
 static int bench_free_coalesce2(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
@@ -269,20 +307,25 @@ static int bench_free_coalesce2(bench_ctx_t* ctx, uint64_t* samples, size_t coun
     void* guard = ctx->api->malloc_fn(ctx->alloc, 512u);
     if (!a || !b || !c || !guard) return 0;
 
+    tlsf_block_t* merged = user_to_block(a);
+    tlsf_block_t* middle = user_to_block(b);
     ctx->api->free_fn(ctx->alloc, a);
     ctx->api->free_fn(ctx->alloc, c);
+    if (!block_is_prev_free(middle) || !block_is_free(block_next(middle))) return 0;
 
     uint64_t start = now_ns();
     ctx->api->free_fn(ctx->alloc, b);
     uint64_t end = now_ns();
 
+    if (!block_is_free(merged) || block_next(merged) != user_to_block(guard)) return 0;
     samples[i] = end - start;
     sink ^= (uintptr_t)b;
 
     ctx->api->free_fn(ctx->alloc, guard);
+    if (!validate_checked(ctx, "free_coalesce2")) return 0;
   }
 
-  return validate_checked(ctx, "free_coalesce2");
+  return 1;
 }
 
 static int bench_malloc_small(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
@@ -330,27 +373,32 @@ static int bench_free_no_coalesce(bench_ctx_t* ctx, uint64_t* samples, size_t co
   return validate_checked(ctx, "free_no_coalesce");
 }
 
-static int bench_memalign_64(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+static int bench_memalign_padded(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  const size_t align = ALIGNMENT < 64 ? 64 : 2 * ALIGNMENT;
   for (size_t i = 0; i < count; i++) {
-    if (!reset_checked(ctx, "memalign_64")) return 0;
+    if (!reset_checked(ctx, "memalign_padded")) return 0;
+
+    tlsf_block_t* source = pool_first_block(mm_get_pool(ctx->alloc));
+    void* guard = NULL;
+    if ((uintptr_t)block_to_user(source) % align == 0) {
+      guard = ctx->api->malloc_fn(ctx->alloc, mm_block_size_min());
+      if (!guard) return 0;
+      source = block_next(user_to_block(guard));
+    }
+    void* base = block_to_user(source);
+    if (!block_is_free(source) || (uintptr_t)base % align == 0) return 0;
 
     uint64_t start = now_ns();
-    void* p = ctx->api->memalign_fn(ctx->alloc, 64u, 256u);
+    void* p = ctx->api->memalign_fn(ctx->alloc, align, 256);
     uint64_t end = now_ns();
 
-    if (!p) return 0;
-    if (((uintptr_t)p & 63u) != 0) {
-      fprintf(stderr, "mm_memalign_64: returned unaligned pointer\n");
-      return 0;
-    }
-
-    sink ^= (uintptr_t)p;
+    if (!p || p == base || (uintptr_t)p % align || user_to_block(p) != source) return 0;
     samples[i] = end - start;
-
     ctx->api->free_fn(ctx->alloc, p);
+    if (guard) ctx->api->free_fn(ctx->alloc, guard);
+    if (!validate_checked(ctx, "memalign_padded")) return 0;
   }
-
-  return validate_checked(ctx, "memalign_64");
+  return 1;
 }
 
 static int bench_realloc_grow_inplace(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
@@ -546,6 +594,68 @@ static int bench_malloc_free_small_batch(bench_ctx_t* ctx, uint64_t* samples, si
   return validate_checked(ctx, "malloc_free_small_batch");
 }
 
+/* Match the two cases by using identical holes and keeping live guards between
+ * them. Both allocations split a hole, and each free merges its remainder. */
+static int bench_alignment_batch(bench_ctx_t* ctx, uint64_t* samples, size_t count,
+                                 size_t batch, int padded, int time_free) {
+  tlsf_block_t* holes[WCET_BATCH_MAX];
+  void* ptrs[WCET_BATCH_MAX];
+  if (!batch || batch > WCET_BATCH_MAX || ALIGNMENT != 16) return 0;
+
+  for (size_t i = 0; i < count; i++) {
+    mm_reset(ctx->alloc);
+    tlsf_block_t* first = pool_first_block(mm_get_pool(ctx->alloc));
+    if ((uintptr_t)block_to_user(first) % 32 == 0 && !mm_malloc(ctx->alloc, 40)) return 0;
+    for (size_t j = 0; j < batch; j++) {
+      void* slot = mm_malloc(ctx->alloc, 320);
+      if (!slot || (uintptr_t)slot % 32 != 16 || !mm_malloc(ctx->alloc, 40)) return 0;
+      holes[j] = user_to_block(slot);
+    }
+    for (size_t j = 0; j < batch; j++) mm_free(ctx->alloc, block_to_user(holes[j]));
+
+    const uint64_t alloc_start = now_ns();
+    if (padded) {
+      for (size_t j = 0; j < batch; j++) ptrs[j] = mm_memalign(ctx->alloc, 32, 256);
+    } else {
+      for (size_t j = 0; j < batch; j++) ptrs[j] = mm_malloc(ctx->alloc, 256);
+    }
+    const uint64_t alloc_end = now_ns();
+
+    for (size_t j = 0; j < batch; j++) {
+      char* base = block_to_user(holes[batch - 1 - j]);
+      if (ptrs[j] != base + (padded ? 16 : 0) ||
+          !block_is_free(block_next(user_to_block(ptrs[j])))) return 0;
+    }
+
+    const uint64_t free_start = now_ns();
+    for (size_t j = 0; j < batch; j++) mm_free(ctx->alloc, ptrs[j]);
+    const uint64_t free_end = now_ns();
+    samples[i] = (time_free ? free_end - free_start : alloc_end - alloc_start) / batch;
+
+    for (size_t j = 0; j < batch; j++) {
+      if (!block_is_free(holes[j]) || block_size(holes[j]) != align_size(320)) return 0;
+    }
+    if (!validate_checked(ctx, "alignment_batch")) return 0;
+  }
+  return 1;
+}
+
+static int bench_malloc_matched_batch(bench_ctx_t* ctx, uint64_t* out, size_t count, size_t batch) {
+  return bench_alignment_batch(ctx, out, count, batch, 0, 0);
+}
+
+static int bench_memalign32_matched_batch(bench_ctx_t* ctx, uint64_t* out, size_t count, size_t batch) {
+  return bench_alignment_batch(ctx, out, count, batch, 1, 0);
+}
+
+static int bench_free_natural_matched_batch(bench_ctx_t* ctx, uint64_t* out, size_t count, size_t batch) {
+  return bench_alignment_batch(ctx, out, count, batch, 0, 1);
+}
+
+static int bench_free_padded_matched_batch(bench_ctx_t* ctx, uint64_t* out, size_t count, size_t batch) {
+  return bench_alignment_batch(ctx, out, count, batch, 1, 1);
+}
+
 static int bench_free_no_coalesce_batch(bench_ctx_t* ctx, uint64_t* samples, size_t count, size_t batch) {
   void* a[WCET_BATCH_MAX];
   void* b[WCET_BATCH_MAX];
@@ -714,11 +824,12 @@ static void print_single_backend_results(const bench_case_t* benches, const benc
 
 int main(void) {
   static const bench_case_t core_benches[] = {
-    {"malloc_worst", bench_malloc_worst, NULL},
+    {"malloc_higher_tier", bench_malloc_higher_tier, NULL},
+    {"malloc_same_bin_fallback", bench_malloc_same_bin_fallback, NULL},
     {"free_coalesce2", bench_free_coalesce2, NULL},
     {"malloc_small", bench_malloc_small, NULL},
     {"free_no_coalesce", bench_free_no_coalesce, NULL},
-    {"memalign_64", bench_memalign_64, NULL},
+    {"memalign_padded", bench_memalign_padded, NULL},
     {"realloc_grow_inplace", bench_realloc_grow_inplace, NULL},
     {"realloc_move", bench_realloc_move, NULL},
   };
@@ -735,11 +846,17 @@ int main(void) {
     {"malloc_free_small_batch", NULL, bench_malloc_free_small_batch},
     {"free_no_coalesce_batch", NULL, bench_free_no_coalesce_batch},
     {"free_coalesce2_batch", NULL, bench_free_coalesce2_batch},
+    {"malloc_matched_batch", NULL, bench_malloc_matched_batch},
+    {"memalign32_matched_batch", NULL, bench_memalign32_matched_batch},
+    {"free_natural_matched_batch", NULL, bench_free_natural_matched_batch},
+    {"free_padded_matched_batch", NULL, bench_free_padded_matched_batch},
   };
 
   const size_t core_count = sizeof(core_benches) / sizeof(core_benches[0]);
   const size_t attribution_count = sizeof(attribution_benches) / sizeof(attribution_benches[0]);
-  const size_t batched_count = sizeof(batched_benches) / sizeof(batched_benches[0]);
+  size_t batched_count = sizeof(batched_benches) / sizeof(batched_benches[0]);
+  /* The last four fixtures require 16 B natural alignment to force 32 B padding. */
+  if (ALIGNMENT != 16) batched_count -= 4;
   uint64_t* samples = (uint64_t*)malloc(sizeof(uint64_t) * WCET_SAMPLES);
   bench_result_t* memoman_core = (bench_result_t*)calloc(core_count, sizeof(bench_result_t));
   bench_result_t* memoman_attribution = (bench_result_t*)calloc(attribution_count, sizeof(bench_result_t));
@@ -775,7 +892,7 @@ int main(void) {
   printf("timer_overhead_p50=%llu timer_overhead_p99=%llu\n",
     (unsigned long long)timer_stats.p50,
     (unsigned long long)timer_stats.p99);
-  printf("note: p99/max are scheduler-sensitive; pin CPU/performance governor for tighter tails.\n\n");
+  printf("Observed latency includes timer overhead and scheduling noise. These samples do not establish a WCET bound.\n\n");
 
   if (!run_backend(&memoman_api, pool, core_benches, core_count, samples, memoman_core)) {
     free(samples);

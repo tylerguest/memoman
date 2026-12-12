@@ -14,8 +14,7 @@ How to use this file:
 
 ## Status
 
-- Branch `review-fixes`. Steps 0–5 and 6a (code size) are done; step 6 is under way (#6, #10 and the 32-bit
-  CI build done).
+- Branch `review-fixes`. Steps 0–6 and 6a are complete; step 7 is under way.
 - No open memory-safety bugs: #1, #2 and #3 are fixed with regression tests.
 - Gate: `make check` passes (391 checks, no expected failures): the default layout, four other configurations
   (`scripts/layouts.sh`) and native 32-bit x86 under ASan+UBSan (`m32`; needs gcc-multilib, which CI installs).
@@ -24,9 +23,56 @@ How to use this file:
   `make check-wasm` runs the unit tests and fuzzer in every configuration as 32-bit wasm32 (224 checks), in CI too.
   CI runs `make check` and the comparison on every push, and publishes the results dashboard
   (<https://tylerguest.github.io/memoman/>).
-- Against rlsf, each in the configuration for the 70 KiB benchmark arena: ahead on control size, capacity,
-  plain, 8/16 B aligned and mixed-alignment speed; behind on 32 B alignment (~8%), code size (G3) and
-  single-call tails (G4). Ahead of Conte's TLSF everywhere.
+- The latest hosted comparison meets the small-arena footprint target. The consistent timing gaps versus
+  rlsf are 32 B alignment and single-call allocation tails. See the live dashboard review below.
+
+## Live dashboard review (2026-12-12)
+
+Reviewed the published `review-fixes` run at `17b215b` and its two predecessors.
+[Live dashboard](https://tylerguest.github.io/memoman/) ·
+[Published run](https://github.com/tylerguest/memoman/actions/runs/49018396542)
+
+| Signal | Latest published result | Roadmap decision |
+| --- | --- | --- |
+| Correctness | `make check` passed, all `multi_heap` scenarios passed, and the workloads reported zero integrity or validation errors. `17b215b` and `a663d97` have the same allocator source hash and no deterministic metric changes. | Keep the current gates. |
+| Capacity and search | The 64 KiB `mcu_queue` uses 1,232 B of control memory and starts with 98.1% usable. It reports 17,049 failures in 1,004,516 attempts, with only one marked as having a large enough free block. | Split the current failure counts by cause before changing TLSF search policy. The current largest-block check groups capacity exhaustion and fragmentation together. |
+| Same-run pair timings | Plain and mixed alignment are each about 4% faster than rlsf in the latest run. At 32 B alignment, memoman takes 71.2 vs 59.2 ticks and is 19–22% slower across the three runs. | Investigate the padded path first. Compare 16 and 32 classes per tier on the same arena and report the RAM cost along with timing. |
+| Allocation tails | p99.9 is 144 vs 124 ticks in the latest run and 16–50% higher across the three runs. | Improve measurement before tuning. Measure known allocator paths with repeated pinned runs and timer overhead reported separately. |
+| Linked code size | x86-64 CI reports 1,827 vs 1,346 B (1.36×), and wasm32 reports 1,710 vs 1,153 B (1.48×). The local GCC 15 x86-64 reference is 1,891 B. | Keep G3 open. wasm32 is 96 B over the target. Defer further shrinking until the path timings can catch regressions. |
+
+Absolute CI timings vary with the runner even for the same allocator source. Use same-run ratios to
+choose experiments and a quiet, pinned A/B run to judge proposed changes. The hosted timings and the
+README reference charts are separate measurements.
+
+### Pinned alignment comparison (2026-12-12)
+
+Both memoman builds use the same source, a 70 KiB arena, and a maximum block setting of
+`2^17`. Seven interleaved runs on CPU 2 of a Ryzen 7 3800X alternate build order. Pair timings
+use batches of 64 with a harness baseline subtracted. Tails are measured on single calls.
+
+| Metric | 16 classes per tier | 32 classes per tier |
+| --- | ---: | ---: |
+| Plain pair cost (ticks) | 81.7 | 74.1 |
+| Mixed pair cost (ticks) | 98.0 | 89.8 |
+| 32 B aligned pair cost (ticks) | 109.3 | 99.2 |
+| 32 B cost relative to rlsf (median of same-run ratios) | 1.03× | 0.94× |
+| Allocation p99.9 (ticks) | 234 | 234 |
+| Control structure | 1,368 B | 2,384 B |
+| Fill before first failure, 256–1023 B requests | 95.39% | 93.99% |
+| Fill before first failure, 1024–4095 B requests | 94.90% | 94.90% |
+| Linked init/alloc/free code, x86-64 / wasm32 | 1,891 / 1,710 B | 1,891 / 1,722 B |
+
+Keep 16 classes for small arenas. The 32-class build beats the same-run rlsf control on 32 B
+alignment in all seven pairs, but exceeds the 2 KiB control budget by 336 B and gives up
+1.40 percentage points of fill for 256–1023 B requests. Both builds have the same observed
+p99.9 median, and the individual tail ratios vary enough that this run cannot establish tail parity.
+Use this result as a layout tradeoff and keep G1 open for the small layout.
+
+Reproduce from the repository root on a checkout with no allocator changes:
+
+```sh
+RUNS=7 CPU=2 NEW_MEMOMAN_CFLAGS='-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=5' bench/ab.sh
+```
 
 ## Scorecard
 
@@ -327,15 +373,29 @@ scorecard updated.
   - clarify moving `mm_realloc` complexity and match the dashboard's code-size target to G3;
   - CI reports branch coverage (#11), runs the short soak, and includes the native 32-bit build.
   - already shipped on this branch: library target (#10) and exact-fit fallback (#6).
-- [ ] **Step 7. Worst case and footprint on an MCU class target (G4).**
-  - extend the timing harness with explicit search, alignment and coalescing cases, and document analytical
-    operation bounds separately from measured latency (#22);
-  - distinguish capacity, fragmentation and search misses under churn (#30);
-  - run the tests on Cortex-M under QEMU and measure linked ARM code size (#23). Hardware cycle timing
-    follows when a board is available.
+- [ ] **Step 7. Worst-case paths and fragmentation (G4).**
+  - `make wcet` exercises and checks higher-tier search, same-bin fallback, padded alignment, and
+    two-neighbor coalescing. The README gives operation bounds separately from measured latency (#22).
+  - `mcu_queue` now reports the seed, operation count and separate failure counts (#30). The default
+    local run recorded 10,919 capacity failures, 6,129 fragmentation failures, and one search miss
+    in 1,004,516 packet allocation attempts. The adjusted size and physical heap walk are evaluated
+    outside the timed call. The dashboard can chart the split for new runs.
+  - The pinned 16 vs 32 class A/B met the 32 B speed target with 32 classes but exceeded the
+    small-arena control budget. Keep 16 classes for the small layout.
+  - Matched batched cases now time allocation and free separately on the 16-class layout (G1).
+    On the 70 KiB arena, both 256 B requests split identical holes and their frees coalesce with
+    the remainder. Across three pinned runs, batched allocation p50 was 9 ns natural and 10 ns
+    padded. Natural free was 8 ns and padded free was 8–12 ns. This isolates the padding path on
+    fixed heap shapes. Churn can also change which blocks the two searches find.
+  - **Next:** compare natural and padded paths over the same churn workload. Count the chosen
+    bin, splits, padding, and coalesces outside timing runs to see whether differences in heap
+    shape explain the 32 B gap before changing the allocator.
+  - Extend path-based timing to the comparison allocators before closing G4. Use the results to decide
+    whether a wasm32 code-size pass can proceed without a timing regression.
 - [ ] **Step 8. Optional diagnostics, integration and performance work.**
   - debug mode and sanitizer/Valgrind hooks (#7, #24, #29), stats and lock hooks (#8, #25), and
     header annotations and a libFuzzer entry point (#18), prioritized by integration needs;
+  - Cortex-M tests and linked ARM code size when a target is selected (#23);
   - raw speed experiments (G6), oversized pool splitting (#37), in-place growth (#38), and
     allocator wrappers (#39) when a workload justifies them.
 
@@ -502,8 +562,8 @@ changes structurally: pool tracking (#19), layout configuration (#20, #36), alig
   A 64 KiB max pool needs ~10 first-level classes instead of 25.
 - **21.** Merged into #14.
 - [ ] **22. Measured, documented WCET bounds.** Step 7; goal G4.
-  Report worst-case paths per operation in cycles (`rdtsc`; DWT `CYCCNT` on Cortex-M), plus an analytical
-  bound (bitmap ops + list ops) that doesn't depend on the machine.
+  The memoman harness checks the intended path before timing and validates the heap afterward. The README
+  gives source-level bounds. Remaining: comparable path-based measurements for the other allocators.
   Measurement notes:
   - `clock_gettime` costs ~20 ns, so it measures the timer rather than the allocator.
   - Zen 2's TSC has a 39-tick step, so time batches, or count cycles with `perf` where permitted.
@@ -522,8 +582,12 @@ changes structurally: pool tracking (#19), layout configuration (#20, #36), alig
   caller's code. With debug support built in, poison free blocks and headers (`ASAN_POISON_MEMORY_REGION`)
   and annotate allocations (`VALGRIND_MALLOCLIKE_BLOCK` / `FREELIKE_BLOCK`).
 - [~] **30. Fragmentation metrics.** Capacity done in step 2 (`capacity` mode); churn metrics in step 7.
-  Largest free block vs total free under realistic churn, and failed-allocation rate near a full pool (#6),
-  compared across allocators. Single-allocator baseline: Appendix A.
+  The `mcu_queue` split uses the adjusted request and physical heap shape: insufficient total free
+  payload, sufficient total with no physical fit, or a physical fit missed by the search. Fragmentation
+  accounted for about 36% of packet allocation failures in the local 64 KiB run. The single search miss
+  gives little reason to change the fallback on this workload. Remaining: compare heap shape and
+  failure rates across allocators on a fixed trace. The reported workload seed and iteration count
+  reproduce a run with the same layout and allocator. Single-allocator baseline: Appendix A.
 
 ### From rlsf
 

@@ -11,9 +11,8 @@
 ** Built with the small layout (Makefile: MEMOMAN_MAX_BLOCK_LOG2=16, MEMOMAN_SL_LOG2=4), as a microcontroller
 ** heap would be.
 **
-** Reports control-structure overhead, usable bytes, failure rate split into
-** "truly out of memory" vs "a big-enough block existed" (good-fit rounding),
-** latency, and heap shape. Tracks REVIEW.md #20, #6, #13, #23.
+** Reports control structure overhead, usable bytes, packet allocation failure
+** causes, latency, and heap shape. Tracks REVIEW.md #6, #20, and #30.
 */
 #define _GNU_SOURCE
 #include "ex_common.h"
@@ -22,6 +21,7 @@
 #define QUEUE_CAP 512u
 #define CONN_SLOTS 12u
 #define OPS 2000000u
+#define WORKLOAD_SEED UINT64_C(0xD1B54A32D192ED03)
 #define VALIDATE_EVERY 10000u
 
 typedef struct {
@@ -68,7 +68,7 @@ static size_t usable_bytes(void) {
 }
 
 int main(void) {
-  uint64_t rs = 0xD1B54A32D192ED03ull;
+  uint64_t rs = WORKLOAD_SEED;
   size_t usable = usable_bytes();
 
   memset(arena, 0, sizeof(arena)); /* prefault: keep page faults out of the latency numbers */
@@ -78,6 +78,9 @@ int main(void) {
     return 1;
   }
   mm_pool_t pool = mm_get_pool(mm);
+  const size_t alignment = mm_align_size();
+  const size_t overhead = mm_alloc_overhead();
+  const size_t minimum = mm_block_size_min();
 
   ex_lat_t lat_malloc, lat_free;
   ex_lat_init(&lat_malloc, OPS);
@@ -85,7 +88,8 @@ int main(void) {
   uint64_t timer_overhead = ex_timer_overhead();
 
   unsigned head = 0, tail = 0, depth = 0, peak_depth = 0;
-  unsigned long long attempts = 0, fail_oom = 0, fail_fit = 0, integrity_errors = 0, validate_errors = 0;
+  unsigned long long attempts = 0, fail_capacity = 0, fail_fragmentation = 0, fail_fit = 0;
+  unsigned long long integrity_errors = 0, validate_errors = 0;
   size_t peak_used = 0;
   /* Target queue depth follows bursts: idle, ramp, burst, drain. */
   unsigned target = 32;
@@ -115,9 +119,14 @@ int main(void) {
       uint8_t* p = (uint8_t*)mm_malloc(mm, n);
       ex_lat_add(&lat_malloc, ex_now() - a);
       if (!p) {
+        /* Requests in this workload are valid, bounded sizes. Blocks occupy
+         * an aligned span including the allocation header. */
+        const size_t rounded = ((n + overhead + alignment - 1) & ~(alignment - 1)) - overhead;
+        const size_t needed = rounded < minimum ? minimum : rounded;
         ex_heap_t h = ex_heap_shape(pool);
-        if (h.largest_free >= n) fail_fit++;
-        else fail_oom++;
+        if (h.largest_free >= needed) fail_fit++;
+        else if (h.free_bytes < needed) fail_capacity++;
+        else fail_fragmentation++;
         continue;
       }
       buf_t* b = &queue[head];
@@ -150,9 +159,14 @@ int main(void) {
          "\"usable_bytes\":%zu,\"usable_pct\":%.1f,\"timer\":\"%s\",\"ticks_per_ns\":%.3f,\"timer_overhead\":%llu,",
     ARENA_BYTES, mm_size(), 100.0 * (double)mm_size() / ARENA_BYTES, usable, 100.0 * (double)usable / ARENA_BYTES,
     EX_TIMER_UNIT, ex_ticks_per_ns(), (unsigned long long)timer_overhead);
-  printf("\"alloc_attempts\":%llu,\"fail_out_of_memory\":%llu,\"fail_block_existed\":%llu,\"fail_pct\":%.2f,"
+  printf("\"seed\":\"0x%016llx\",\"operations\":%u,", (unsigned long long)WORKLOAD_SEED, OPS);
+  /* Keep the combined counter for comparisons against older run data. */
+  const unsigned long long no_fit = fail_capacity + fail_fragmentation;
+  printf("\"alloc_attempts\":%llu,\"fail_capacity\":%llu,\"fail_fragmentation\":%llu,"
+         "\"fail_out_of_memory\":%llu,\"fail_block_existed\":%llu,\"fail_pct\":%.2f,"
          "\"peak_queue_depth\":%u,\"peak_used_bytes\":%zu,\"integrity_errors\":%llu,\"validate_errors\":%llu,",
-    attempts, fail_oom, fail_fit, attempts ? 100.0 * (double)(fail_oom + fail_fit) / (double)attempts : 0.0,
+    attempts, fail_capacity, fail_fragmentation, no_fit, fail_fit,
+    attempts ? 100.0 * (double)(no_fit + fail_fit) / (double)attempts : 0.0,
     peak_depth, peak_used, integrity_errors, validate_errors);
   ex_lat_json("malloc", &lat_malloc);
   printf(",");
