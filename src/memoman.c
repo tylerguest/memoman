@@ -210,7 +210,12 @@ MM_INLINE void mapping_insert(size_t size, int* fli, int* sli) {
 // *** free lists ***
 
 // doubly linked, ending at block_null. writes to block_null are harmless, so there are no end checks
-MM_WASM_NOINLINE static void remove_free_block(mm_t ctrl, tlsf_block_t* block) {
+#if defined(__wasm32__)
+MM_WASM_NOINLINE static
+#else
+MM_INLINE
+#endif
+void remove_free_block(mm_t ctrl, tlsf_block_t* block) {
   int fl, sl;
   mapping_insert(block_size(block), &fl, &sl);
   tlsf_block_t* prev = block->prev_free;
