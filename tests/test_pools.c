@@ -64,6 +64,32 @@ static int test_add_pool_rejects_overlap(void) {
   return 1;
 }
 
+static int test_add_pool_rejects_control_overlap(void) {
+  uint8_t backing[16384] __attribute__((aligned(64)));
+  uint8_t* control = backing + 4096;
+  const size_t control_size = mm_size();
+  const size_t alignment = mm_align_size();
+  ASSERT_LE(control_size, sizeof(backing) - 8192);
+
+  mm_t alloc = mm_create(control);
+  ASSERT_NOT_NULL(alloc);
+
+  /* Reject a pool crossing either end of the control buffer. */
+  ASSERT_NULL(mm_add_pool(alloc, backing, 4096 + alignment));
+  ASSERT_NULL(mm_add_pool(alloc, control + control_size - sizeof(size_t), 4096));
+  ASSERT_NULL(mm_get_pool(alloc));
+  ASSERT(mm_validate(alloc));
+
+  /* Touching either boundary is legal. */
+  ASSERT_NOT_NULL(mm_add_pool(alloc, backing, 4096));
+  ASSERT_NOT_NULL(mm_add_pool(alloc, control + control_size, 4096));
+  void* ptr = mm_malloc(alloc, 128);
+  ASSERT_NOT_NULL(ptr);
+  mm_free(alloc, ptr);
+  ASSERT(mm_validate(alloc));
+  return 1;
+}
+
 static int test_pool_layout_prev_phys_outside_pool(void) {
   uint8_t backing[64 * 1024] __attribute__((aligned(16)));
   mm_t alloc = mm_create_with_pool(backing, sizeof(backing));
@@ -95,6 +121,7 @@ int main(void) {
   RUN_TEST(test_allocation_across_pools);
   RUN_TEST(test_add_pool_rejects_misaligned_start);
   RUN_TEST(test_add_pool_rejects_overlap);
+  RUN_TEST(test_add_pool_rejects_control_overlap);
   RUN_TEST(test_pool_layout_prev_phys_outside_pool);
   
   TEST_MAIN_END();

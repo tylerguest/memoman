@@ -32,7 +32,8 @@ void mm_destroy(mm_t mm);
 
 // *** pools ***
 
-// the end is rounded down to mm_align_size(). NULL if misaligned, too small, too large or overlapping a pool
+// the end is rounded down to mm_align_size(). NULL if misaligned, too small, too large,
+// or overlapping the control buffer or a registered pool
 mm_pool_t mm_add_pool(mm_t mm, void* mem, size_t bytes);
 // 1 if removed, 0 if the pool has live allocations or isn't one of mm's pools
 int mm_remove_pool(mm_t mm, mm_pool_t pool);

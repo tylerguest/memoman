@@ -502,7 +502,10 @@ mm_pool_t mm_get_pool_for_ptr(mm_t ctrl, const void* ptr) {
 
 mm_pool_t mm_add_pool(mm_t ctrl, void* mem, size_t bytes) {
   if (!ctrl || !mem || (uintptr_t)mem % sizeof(size_t) || bytes > UINTPTR_MAX - (uintptr_t)mem) return NULL;
-  const uintptr_t start = (uintptr_t)mem, end = (start + bytes) & ~(uintptr_t)(ALIGNMENT - 1);
+  const uintptr_t start = (uintptr_t)mem, limit = start + bytes;
+  const uintptr_t control = (uintptr_t)ctrl;
+  if (start < control + sizeof(*ctrl) && limit > control) return NULL;
+  const uintptr_t end = limit & ~(uintptr_t)(ALIGNMENT - 1);
   const uintptr_t first = (uintptr_t)pool_first_block(mem);
   // the block must be >= the minimum and < BLOCK_SIZE_MAX. a too small pool wraps around
   if (end - first - 2 * BLOCK_HEADER_OVERHEAD - TLSF_MIN_BLOCK_SIZE >= BLOCK_SIZE_MAX - TLSF_MIN_BLOCK_SIZE) return NULL;
