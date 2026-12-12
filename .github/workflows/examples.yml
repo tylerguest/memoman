@@ -137,7 +137,12 @@ jobs:
             fi
           fi
 
-          cp dashboard/index.html "$pages/index.html"
+          copy_dashboard() {
+            cp dashboard/index.html "$pages/index.html"
+            mkdir -p "$pages/bench"
+            cp docs/bench/{time_natural,time_mixed,align,capacity,tail,size,size_wasm}.svg "$pages/bench/"
+          }
+          copy_dashboard
           touch "$pages/.nojekyll"
           echo "$run_line" >> "$pages/data/runs.jsonl"
           git -C "$pages" add -A
@@ -148,7 +153,7 @@ jobs:
             # Another run published first: replay this run's line on top of it.
             git -C "$pages" fetch --depth 1 origin gh-pages
             git -C "$pages" reset -q --hard FETCH_HEAD
-            cp dashboard/index.html "$pages/index.html"
+            copy_dashboard
             echo "$run_line" >> "$pages/data/runs.jsonl"
             git -C "$pages" add -A
             git -C "$pages" commit -qm "results: $GITHUB_REF_NAME ${GITHUB_SHA::7}"
