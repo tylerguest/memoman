@@ -9,7 +9,8 @@
 #   3. the op fuzzer under ASan+UBSan and at -O2
 #   4. multi_heap under ThreadSanitizer
 #   5. the example workloads (scripts/run_examples.sh)
-#   6. packaging: `make install` into build/check, a program built against it with pkg-config, the library
+#   6. a short randomized soak
+#   7. packaging: `make install` into build/check, a program built against it with pkg-config, the library
 #      built by clang with -Werror, and (if clang-cl is installed) memoman.c in MSVC mode, 64- and 32-bit
 #
 # Known failures are listed in XFAIL with the REVIEW.md item that fixes them.
@@ -184,7 +185,17 @@ log=$OUT/examples.log
 OUT=$OUT/examples.jsonl scripts/run_examples.sh >"$log" 2>&1
 result "examples" $? "$log"
 
-# 6. Packaging (#10).
+# 6. Short randomized soak (#11).
+echo "[soak] 10s"
+log=$OUT/soak.log
+if compile "$OUT/test_soak" "${CONFIG[O2]}" tests/test_soak.c >"$log" 2>&1; then
+  MM_SOAK_SECONDS=10 timeout 60 "$OUT/test_soak" >>"$log" 2>&1
+  result "soak" $? "$log"
+else
+  result "soak:build" 1 "$log"
+fi
+
+# 7. Packaging (#10).
 echo "[package] install + pkg-config"
 prefix=$PWD/$OUT/prefix
 log=$OUT/package.log
