@@ -47,6 +47,8 @@
   .grid.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
   .grid .card { display: flex; flex-direction: column; }
+  .reference-charts img { display: block; width: 100%; height: auto; background: #fff; border-radius: 6px; }
+  .reference-charts a { display: block; margin-top: auto; }
   .card h3 { font-size: 16px; margin: 0 0 3px; font-weight: 650; }
   .card p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
   .chart { position: relative; height: clamp(220px, 19vh, 285px); margin-top: auto; }
@@ -92,6 +94,7 @@
       <a href="#comparison">rlsf comparison</a>
       <a href="#speed">Speed</a>
       <a href="#latency">Latency</a>
+      <a href="#measured-performance">Measured performance</a>
     </nav>
     <h2 id="correctness">Correctness</h2>
     <p class="sub">Each column is one run, oldest to newest. Integrity and validation errors should stay at zero.</p>
@@ -140,6 +143,40 @@
       <div class="card"><h3>mcu_queue p99</h3><p>packet buffers on a 64 KiB arena</p><div class="chart"><canvas id="mcu_lat"></canvas></div></div>
       <div class="card"><h3>doc_store p99</h3><p>record store, realloc-grown fields, 64-byte aligned buffers</p><div class="chart"><canvas id="ds_lat"></canvas></div></div>
     </div>
+    <section aria-labelledby="measured-performance">
+      <h2 id="measured-performance">Measured performance</h2>
+      <p class="sub">Reference benchmarks from the README. These charts use the machine and layout listed in each figure and stay the same when you switch branches. Select a chart to view it at full size.</p>
+      <div class="grid pair reference-charts">
+        <div class="card">
+          <h3>Plain malloc/free</h3>
+          <a href="bench/time_natural.svg"><img src="bench/time_natural.svg" alt="Free and allocate pair cost by request size, at natural alignment" loading="lazy"></a>
+        </div>
+        <div class="card">
+          <h3>Mixed alignment</h3>
+          <a href="bench/time_mixed.svg"><img src="bench/time_mixed.svg" alt="Free and allocate pair cost by request size, with mixed alignment" loading="lazy"></a>
+        </div>
+        <div class="card">
+          <h3>Cost by alignment</h3>
+          <a href="bench/align.svg"><img src="bench/align.svg" alt="Median pair cost at 8, 16, and 32 byte alignment" loading="lazy"></a>
+        </div>
+        <div class="card">
+          <h3>Usable capacity</h3>
+          <a href="bench/capacity.svg"><img src="bench/capacity.svg" alt="Share of the arena filled before the first allocation failure" loading="lazy"></a>
+        </div>
+        <div class="card">
+          <h3>Single allocation latency</h3>
+          <a href="bench/tail.svg"><img src="bench/tail.svg" alt="Allocation latency percentiles during churn" loading="lazy"></a>
+        </div>
+        <div class="card">
+          <h3>Code size on x86-64</h3>
+          <a href="bench/size.svg"><img src="bench/size.svg" alt="Linked code size for initialization, allocation, and free on x86-64" loading="lazy"></a>
+        </div>
+        <div class="card">
+          <h3>Code size on WebAssembly</h3>
+          <a href="bench/size_wasm.svg"><img src="bench/size_wasm.svg" alt="Linked code size for initialization, allocation, and free on wasm32" loading="lazy"></a>
+        </div>
+      </div>
+    </section>
   </div>
 </main>
 <script>
