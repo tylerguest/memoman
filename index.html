@@ -4,17 +4,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>memoman: example workloads</title>
+<title>Memoman results</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <style>
   :root {
-    --bg: #fbfbfa; --fg: #1d1d1f; --muted: #6b6b70; --line: #e4e4e2; --card: #ffffff;
+    --bg: #f3f5f9; --fg: #172033; --muted: #526075; --line: #dce2ec; --card: #ffffff;
     --ok: #1f8a4c; --bad: #c4352b; --warn: #b7791f;
     --c1: #2f6fde; --c2: #d9622b; --c3: #2a9d8f; --c4: #8e5bd0; --c5: #b8860b;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #141416; --fg: #ececef; --muted: #9a9aa2; --line: #2c2c31; --card: #1c1c20;
+      --bg: #101621; --fg: #e9eef8; --muted: #adb9cc; --line: #2e394c; --card: #192233;
       --ok: #4cc283; --bad: #ef6b5f; --warn: #e0a84a;
       --c1: #6c9cf0; --c2: #f08a57; --c3: #4fc1b3; --c4: #b18cec; --c5: #e0b84a;
     }
@@ -22,26 +22,45 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 24px; margin-bottom: 6px; }
-  h1 { font-size: 22px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
-  h2 { font-size: 15px; margin: 34px 0 4px; font-weight: 650; }
-  .sub { color: var(--muted); margin: 0 0 14px; }
-  label { color: var(--muted); }
+  main { max-width: 2480px; margin: 0 auto; padding: 36px clamp(20px, 2vw, 52px) 64px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; }
+  h1 { font-size: clamp(28px, 2vw, 44px); margin: 0 0 6px; font-weight: 700; letter-spacing: -.035em; }
+  h2 { font-size: 23px; margin: 34px 0 4px; font-weight: 650; letter-spacing: -.02em; scroll-margin-top: 70px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  header .sub { margin-bottom: 0; }
+  label { display: flex; align-items: center; gap: 10px; color: var(--muted); }
   select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line);
-           border-radius: 6px; padding: 3px 8px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
-  .chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 12px; }
-  .chip b { font-weight: 650; }
-  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
-  a { color: var(--c1); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 14px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 10px; }
-  .card h3 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
-  .card p { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
-  .chart { position: relative; height: 190px; }
-  table.status { border-collapse: collapse; font-size: 12px; width: 100%; }
-  table.status th, table.status td { padding: 3px 6px; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+           border-radius: 8px; padding: 9px 12px; max-width: min(280px, 70vw); }
+  .chips { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 24px 0 16px; }
+  .chip { display: grid; gap: 4px; border: 1px solid var(--line); background: var(--card);
+          border-radius: 10px; padding: 12px 16px; color: var(--muted); }
+  .chip b { font-size: 21px; font-weight: 650; color: var(--fg); font-variant-numeric: tabular-nums; }
+  .ok, .chip b.ok { color: var(--ok); }
+  .bad, .chip b.bad { color: var(--bad); }
+  .warn, .chip b.warn { color: var(--warn); }
+  a { color: var(--c1); text-underline-offset: 3px; }
+  nav { position: sticky; top: 0; z-index: 1; display: flex; gap: 20px; overflow-x: auto;
+        padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+  nav a { color: var(--fg); white-space: nowrap; font-weight: 600; text-decoration: none; }
+  nav a:hover { color: var(--c1); text-decoration: underline; }
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .grid.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .grid .card { display: flex; flex-direction: column; }
+  .card h3 { font-size: 16px; margin: 0 0 3px; font-weight: 650; }
+  .card p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  .chart { position: relative; height: clamp(220px, 19vh, 285px); margin-top: auto; }
+  @media (max-width: 1679px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 720px) {
+    .grid, .grid.pair { grid-template-columns: minmax(0, 1fr); }
+    .chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    h2 { scroll-margin-top: 62px; }
+  }
+  table.status { border-collapse: collapse; font-size: 13px; width: 100%; }
+  table.status th, table.status td { padding: 7px 10px; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
   details.card { margin: 10px 0 0; }
   details.card summary { cursor: pointer; color: var(--warn); font-weight: 600; }
   details.card table { margin-top: 8px; }
@@ -49,30 +68,40 @@
   .cell { display: inline-block; min-width: 54px; border-radius: 4px; padding: 1px 6px; font-weight: 600; }
   .cell.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); }
   .cell.bad { background: color-mix(in srgb, var(--bad) 16%, transparent); }
-  .scroll { overflow-x: auto; }
+  .scroll, details.card { overflow-x: auto; }
+  #status th:first-child, #status td:first-child { position: sticky; left: 0; background: var(--card); }
   #msg { color: var(--muted); margin-top: 20px; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>memoman: example workloads</h1>
+    <div>
+      <h1>Memoman results</h1>
+      <p class="sub">Allocator correctness, footprint, and performance by branch.</p>
+    </div>
     <label>Branch <select id="branch"></select></label>
   </header>
-  <p class="sub">One point per push, oldest to newest. Stable metrics come first; latency is measured on shared GitHub runners and is noisy, so watch trends and steps, not single points.</p>
   <div class="chips" id="chips"></div>
   <details class="card" id="changes" hidden><summary></summary><table class="status" id="changes_table"></table></details>
   <div id="msg">Loading results…</div>
   <div id="content" hidden>
-    <h2>Correctness</h2>
-    <p class="sub">multi_heap scenarios per run (expected to turn green after the pool-registry fix), and total integrity/validate errors across all workloads (must stay 0).</p>
+    <nav aria-label="Results sections">
+      <a href="#correctness">Correctness</a>
+      <a href="#memory">Footprint and fragmentation</a>
+      <a href="#comparison">rlsf comparison</a>
+      <a href="#speed">Speed</a>
+      <a href="#latency">Latency</a>
+    </nav>
+    <h2 id="correctness">Correctness</h2>
+    <p class="sub">Each column is one run, oldest to newest. Integrity and validation errors should stay at zero.</p>
     <div class="card scroll"><table class="status" id="status"></table></div>
-    <div class="grid" style="margin-top:14px">
+    <div class="grid pair" style="margin-top:16px">
       <div class="card"><h3>Integrity + validate errors</h3><p>sum over all workloads</p><div class="chart"><canvas id="errors"></canvas></div></div>
       <div class="card"><h3>multi_heap throughput</h3><p>ops/s with N threads, each on its own heap</p><div class="chart"><canvas id="mh_ops"></canvas></div></div>
     </div>
 
-    <h2>Footprint and fragmentation (stable)</h2>
+    <h2 id="memory">Footprint and fragmentation</h2>
     <p class="sub">Deterministic for a given allocator version: any change here is real.</p>
     <div class="grid">
       <div class="card"><h3>mcu_queue: 64 KiB arena</h3><p>control structure vs usable share of the arena (%)</p><div class="chart"><canvas id="mcu_foot"></canvas></div></div>
@@ -85,26 +114,26 @@
       <div class="card"><h3>Bytes consumed per byte requested</h3><p>doc_store: free bytes lost per byte requested (sampled; headers, rounding, whole-block fits)</p><div class="chart"><canvas id="consumed"></canvas></div></div>
     </div>
 
-    <h2>Against rlsf (stable)</h2>
+    <h2 id="comparison">Footprint against rlsf</h2>
     <p class="sub">From <code>make bench-compare</code> (REVIEW.md scorecard). Deterministic per compiler; memoman solid, rlsf dashed.
       memoman layout: <code id="mm_flags">default</code>, chosen to match rlsf's <code>Tlsf&lt;u16, u16, 12, 16&gt;</code> (both size classes for ~128 KiB blocks).</p>
     <div class="grid">
-      <div class="card"><h3>Code size, x86-64 (bytes)</h3><p>linked for init + allocate + free, -O2 (G3 target ≤ 1,600)</p><div class="chart"><canvas id="cmp_code"></canvas></div></div>
-      <div class="card"><h3>Code size, wasm32 (bytes)</h3><p>the same on wasm32 with a static libc (G3 target ≤ 1,600)</p><div class="chart"><canvas id="cmp_code_wasm"></canvas></div></div>
+      <div class="card"><h3>Code size, x86-64 (bytes)</h3><p>linked for init + allocate + free, -O2 (G3 target ≤ 1.4× rlsf)</p><div class="chart"><canvas id="cmp_code"></canvas></div></div>
+      <div class="card"><h3>Code size, wasm32 (bytes)</h3><p>the same on wasm32 with a static libc (G3 target ≤ 1.4× rlsf)</p><div class="chart"><canvas id="cmp_code_wasm"></canvas></div></div>
       <div class="card"><h3>Control structure (bytes)</h3><p>64-bit, inside the arena (G2 target ≤ 2 KiB)</p><div class="chart"><canvas id="cmp_ctl"></canvas></div></div>
       <div class="card"><h3>Usable capacity (%)</h3><p>70 KiB arena filled before the first failure, per request size (G2 target ≥ 94)</p><div class="chart"><canvas id="cmp_fill"></canvas></div></div>
     </div>
 
-    <h2>Speed against rlsf (same run)</h2>
+    <h2 id="speed">Speed against rlsf</h2>
     <p class="sub">Runner timings move between runs, but memoman and rlsf are timed in the same job, so their ratio is
       steadier than either number. Below 1.0, memoman is faster.</p>
-    <div class="grid">
+    <div class="grid pair">
       <div class="card"><h3>Pair cost, memoman / rlsf</h3><p>free + allocate pair, mean of the 10 range medians: plain, mixed alignment (G1), and every request at 8 / 16 / 32 B</p><div class="chart"><canvas id="cmp_speed"></canvas></div></div>
       <div class="card"><h3>Single allocate call tails (ticks)</h3><p>p99 and p99.9 during churn (G4 target p99.9 ≤ rlsf); TSC steps make these coarse</p><div class="chart"><canvas id="cmp_tail"></canvas></div></div>
     </div>
 
-    <h2>Latency (noisy on shared runners)</h2>
-    <p class="sub">p99 per operation in nanoseconds, converted from TSC ticks with each run's calibration.</p>
+    <h2 id="latency">Latency</h2>
+    <p class="sub">p99 per operation in nanoseconds. Shared runner timings vary between runs.</p>
     <div class="grid">
       <div class="card"><h3>frame_loop p99</h3><p>4 MiB heap, 10,000 frames</p><div class="chart"><canvas id="fl_lat"></canvas></div></div>
       <div class="card"><h3>frame_loop end-of-frame cleanup</h3><p>freeing all per-frame allocations, p50 / p99 (µs)</p><div class="chart"><canvas id="fl_cleanup"></canvas></div></div>
@@ -145,12 +174,12 @@ function lineChart(id, series, opts = {}) {
       responsive: true, maintainAspectRatio: false, animation: false,
       interaction: { mode: "index", intersect: false },
       scales: {
-        x: { ticks: { color: css("--muted"), maxRotation: 0, autoSkip: true }, grid: { color: css("--line") } },
+        x: { ticks: { color: css("--muted"), maxRotation: 0, autoSkip: true, maxTicksLimit: 10 }, grid: { color: css("--line") } },
         y: { ticks: { color: css("--muted") }, grid: { color: css("--line") },
              beginAtZero: opts.zero !== false, suggestedMax: opts.max },
       },
       plugins: {
-        legend: { labels: { color: css("--fg"), boxWidth: 10, boxHeight: 10 } },
+        legend: { labels: { color: css("--fg"), boxWidth: 18, boxHeight: 4, padding: 14 } },
         tooltip: { callbacks: {
           title: (items) => {
             const r = runs[items[0].dataIndex].run;
@@ -203,17 +232,17 @@ function renderChips() {
   const r = runs[runs.length - 1];
   const m = ex(r, "multi_heap");
   const errs = errorsOf(r);
-  const chip = (k, v, cls) => `<span class="chip">${k}: <b class="${cls}">${v}</b></span>`;
+  const chip = (k, v, cls) => `<span class="chip">${k}<b class="${cls}">${v}</b></span>`;
   document.getElementById("chips").innerHTML = [
-    chip("latest", `<a href="${esc(r.run.run_url || "#")}">${label(r)}</a>`, ""),
+    chip("Latest run", `<a href="${esc(r.run.run_url || "#")}">${label(r)}</a>`, ""),
     // `check` since make check ran in CI; older runs recorded the unit tests alone as `tests`.
     chip(r.run.check ? "make check" : "unit tests", esc(r.run.check || r.run.tests || "n/a"),
          (r.run.check || r.run.tests) === "success" ? "ok" : "bad"),
-    chip("integrity errors", errs, errs ? "bad" : "ok"),
+    chip("Integrity errors", errs, errs ? "bad" : "ok"),
     chip("multi_heap", m && m.all_ok ? "all ok" : "failing", m && m.all_ok ? "ok" : "bad"),
-    chip("stable metrics changed", r.run.changes ? r.run.changes.length : "n/a",
+    chip("Stable metrics changed", r.run.changes ? r.run.changes.length : "n/a",
          r.run.changes && r.run.changes.length ? "warn" : ""),
-    chip("runs on branch", runs.length, ""),
+    chip("Runs on branch", runs.length, ""),
   ].join("");
 }
 
