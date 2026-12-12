@@ -140,7 +140,11 @@ jobs:
           copy_dashboard() {
             cp dashboard/index.html "$pages/index.html"
             mkdir -p "$pages/bench"
-            cp docs/bench/{time_natural,time_mixed,align,capacity,tail,size,size_wasm}.svg "$pages/bench/"
+            cp dashboard/reference-charts.js "$pages/"
+            local file
+            for file in stress_{natural,mixed,align,capacity,tail} codesize{,_wasm}; do
+              jq -c 'del(.allocators[].ranges[]?.samples)' "docs/bench/$file.json" > "$pages/bench/$file.json"
+            done
           }
           copy_dashboard
           touch "$pages/.nojekyll"
