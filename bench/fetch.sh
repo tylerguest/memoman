@@ -10,6 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 DEST=third_party
 mkdir -p "$DEST"
+ONLY=("$@")
 
 # name|url|sha256|archive-subdir (empty for a single file)
 SOURCES=(
@@ -21,6 +22,11 @@ SOURCES=(
 
 for entry in "${SOURCES[@]}"; do
   IFS='|' read -r name url sha subdir <<<"$entry"
+  if ((${#ONLY[@]})); then
+    selected=0
+    for want in "${ONLY[@]}"; do [[ "$want" == "$name" ]] && selected=1; done
+    ((selected)) || continue
+  fi
   if [ -f "$DEST/$name/.sha256" ] && [ "$(cat "$DEST/$name/.sha256")" = "$sha" ]; then
     continue
   fi
@@ -44,4 +50,5 @@ for entry in "${SOURCES[@]}"; do
   echo "$sha" >"$DEST/$name/.sha256"
   rm -rf "$tmp"
 done
-echo "third-party sources ready in bench/$DEST"
+if ((${#ONLY[@]})); then echo "third-party sources ready: ${ONLY[*]} in bench/$DEST";
+else echo "third-party sources ready in bench/$DEST"; fi

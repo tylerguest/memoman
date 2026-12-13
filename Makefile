@@ -27,7 +27,7 @@ FLAGS_STAMP = $(BIN_DIR)/.cflags
 # -MMD covers each test's own headers (test_framework.h).
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
-.PHONY: all clean debug benchmark run check check-wasm lib install raylib-bench
+.PHONY: all clean debug benchmark run check check-wasm lib install raylib-bench raylib-windowed-bench raylib-simple-particles-bench raylib-arena-game raylib-room-stream-bench scene-stream-bench
 .PHONY: extras bench bench-compare
 .PHONY: wcet
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
@@ -118,6 +118,26 @@ examples: $(EXAMPLE_BINS)
 # Raylib integration benchmark; expects a source checkout in ../raylib by default.
 raylib-bench:
 	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" scripts/run_raylib_benchmark.sh
+
+# Opens a desktop window; FRAMES defaults to 900. See docs/raylib-test-plan.md.
+raylib-windowed-bench:
+	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" FRAMES="$${FRAMES:-900}" scripts/run_raylib_windowed_benchmark.sh
+
+# Render the upstream shapes_simple_particles scenario with both allocators.
+raylib-simple-particles-bench:
+	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" FRAMES="$${FRAMES:-3000}" RUNS="$${RUNS:-1}" scripts/run_raylib_simple_particles_benchmark.sh
+
+# Play the small Raylib arena demo; set ALLOCATOR=system for the libc backend.
+raylib-arena-game:
+	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" ALLOCATOR="$${ALLOCATOR:-memoman}" scripts/run_raylib_arena_game.sh
+
+# Deterministic room/resource streaming pairs; output is suitable for the dashboard.
+raylib-room-stream-bench:
+	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" RUNS="$${RUNS:-5}" scripts/run_raylib_room_stream_benchmark.sh
+
+# Bounded-memory scene transitions, compared against pinned Conte TLSF.
+scene-stream-bench:
+	@RUNS="$${RUNS:-1}" RESULT_FILE="$${RESULT_FILE:-build/scene-stream/latest.jsonl}" scripts/run_scene_stream_benchmark.sh
 
 $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES): %: $(EXAMPLES_BIN_DIR)/%
 

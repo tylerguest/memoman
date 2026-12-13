@@ -1,0 +1,8 @@
+# Entrance: short route into the old aqueduct.
+room 0 -1 1 0 examples/textures/resources/cyberpunk_street_background.png 64 36
+platform 0 760 1280 40
+platform 155 635 245 20
+platform 465 540 215 20
+platform 825 640 265 20
+enemy 360 736
+enemy 735 736

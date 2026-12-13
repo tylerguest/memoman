@@ -1,0 +1,13 @@
+# Relay chamber: its eastern exit requires the aqueduct relic.
+room 2 1 3 1 examples/textures/resources/parrots.png 96 54
+platform 0 760 1280 40
+platform 85 625 220 20
+platform 380 540 255 20
+platform 690 630 210 20
+platform 965 520 220 20
+platform 465 420 160 20
+enemy 195 621
+enemy 505 506
+enemy 765 606
+enemy 1045 486
+enemy 1120 736

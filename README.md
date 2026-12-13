@@ -163,7 +163,22 @@ make wcet && ./extras/bin/wcet_benchmark        # per-operation latency (p50/p99
 make extras && ./extras/bin/latency_histogram   # frame-loop latency histogram
 make examples                                   # all examples, built into examples/bin/
 ./scripts/run_examples.sh                       # baseline workloads -> results/<commit>.jsonl
+make scene-stream-bench RUNS=5                  # fixed-budget scene load/churn/unload vs Conte TLSF
+make raylib-arena-game                           # play the Raylib room-streaming demo (Memoman)
+ALLOCATOR=system make raylib-arena-game          # same game with libc for comparison
+make raylib-room-stream-bench RUNS=5             # libc, Memoman, Conte TLSF, O1Heap room-stream comparison
 ```
+
+The Raylib game requires the checkout in `../raylib` by default; set `RAYLIB_DIR` to override it. It is a
+four-room platforming prototype with authored room files, persistent enemy/relic state, and a relic-gated
+dash route. Room source, parsed geometry, tile/collision grids, and retained decoded PNG pixels use the
+selected backend; Raylib's decoder scratch, window, and GPU allocations stay on libc/graphics APIs.
+`make raylib-room-stream-bench RUNS=5` runs the headless paired route and writes a dashboard-loadable
+record to `build/raylib-room-stream/latest.jsonl`; load it with the dashboard's **Load local benchmark** control.
+The three pool allocators receive the same fresh 16 MiB arena by default; libc is the unbounded system reference.
+Set `ARENA_MB=8` to run a tighter capacity check (O1Heap may fail this route due to simultaneous large room images).
+See
+[`docs/raylib-game-plan.md`](docs/raylib-game-plan.md) for the scope and measurement plan.
 
 Pin benchmark runs to one CPU (`taskset -c N`) for stable numbers.
 

@@ -70,13 +70,25 @@ The harness runs one tracked profiling pass per backend to measure peak live req
 
 Before performance comparisons, build the Raylib integration and run both the fixed 40-cycle image workload and the 600-frame app-side loop with both adapters. Confirm that the hooks are actually called, allocations are freed by the matching backend, decoded image dimensions and sampled fingerprints match, the scene loop's data fingerprint matches, and Memoman validates with an empty arena after each pass. Use observed peak usage to check the fixed arena has adequate headroom.
 
+## Rendered desktop benchmark
+
+The CPU-only target above remains the repeatable check for image decoding and allocator correctness. For a real rendering path on a local desktop, run `RAYLIB_DIR=../raylib FRAMES=3000 RUNS=5 make raylib-windowed-bench`. This builds Raylib's Desktop/GLFW platform and opens a 1280×720 window for each paired run. A deterministic 768-particle scene is drawn while each frame performs a varying-size `MemAlloc`/`MemRealloc`/`MemFree` sequence. The system and Memoman variants use the same scene and operation sequence; allocator order is varied by process ID. Each pair emits one JSONL record to stdout and `build/raylib-windowed/latest.jsonl`, with Raylib revision and CPU model metadata.
+
+The record reports p50/p95/p99/max for both whole rendered frame time and the allocator-only section, plus call counts, failures, and a workload hash. Both variants must have matching hashes and zero failures. `InitWindow` and `CloseWindow` stay on the system allocator because Raylib owns persistent window/context allocations across both measured passes. Memoman's arena is validated after its app-side allocations are released. For a dashboard view, load the generated JSONL using **Load local run** in `dashboard/index.html`; the charts distinguish frame latency from allocation-section latency.
+
+This is a local measurement, not a CI performance gate: hosted CI has no representative display/GPU, and software rendering would confound allocator comparisons. Rendered frame tails include driver, GPU, and presentation variability; the allocator-only percentiles are the direct measure of allocator work. The current scene intentionally creates app-side allocation pressure and does not establish that an arbitrary Raylib game will benefit.
+
+### `shapes_simple_particles` control
+
+Run `RAYLIB_DIR=../raylib FRAMES=3000 RUNS=5 make raylib-simple-particles-bench`. This adapts Raylib's official `examples/shapes/shapes_simple_particles.c`: the same 3,000-entry circular particle pool, water/smoke/fire update and draw routines, and a deterministic four-particle-per-frame schedule. Particle type rotates every 450 frames so all three update paths are exercised. The only hooked allocation is the zero-initialized particle pool before gameplay; each measured frame performs no particle allocations. This is a useful fixed-pool control, not a workload expected to show allocator-driven frame gains. Results go to `build/raylib-windowed/simple-particles.jsonl`; load that file in the dashboard. The record checks equal particle-state fingerprints, pool release, and Memoman validation.
+
 ## Decision
 
-The experiment is useful if both scenarios produce repeatable allocation churn and the dashboard keeps their measurements distinct. Image decode is a real library resource path; the scene loop is a controlled app-side pattern through Raylib's public memory API. If the scene schedule adds little beyond Memoman's synthetic [frame-loop example](../examples/frame_loop.c), report that instead of presenting it as a complete game workload. Do not present whole-app frame rate as evidence about Memoman.
+Keep the three Raylib measurements distinct: image decoding is a library resource path, the generated scene is a controlled allocation-heavy app workload, and `shapes_simple_particles` is a rendered fixed-pool control. The fixed-pool sample is not expected to improve frame time because it allocates only at startup. Do not present whole-app frame rate as allocator evidence unless allocator work is material to the measured frame path.
 
 ## Known limits
 
-- The result represents one Raylib build, image decoder path, fixture set, and synthetic-but-deterministic app-side frame schedule. It does not include rendering or prove that Memoman is suitable as a whole-game allocator.
+- The headless result represents one Raylib build, image decoder path, fixture set, and synthetic-but-deterministic app-side frame schedule. The separate rendered benchmark adds a controlled local GPU path but does not prove that Memoman is suitable as a whole-game allocator.
 - Raylib's allocator hooks do not imply that graphics drivers or every external library allocation uses the same allocator.
 - A fixed arena may fail due to capacity even when the system allocator succeeds; report arena size and failure behavior alongside speed.
-- This CPU-only test does not cover allocations made during window or graphics initialization.
+- The headless workloads do not cover allocations made during window or graphics initialization; the windowed comparisons keep those persistent allocations on the system allocator.

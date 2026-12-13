@@ -50,6 +50,10 @@ jobs:
         continue-on-error: true
         env:
           RAYLIB_DIR: build/raylib-src
+          SCENE_STREAM: "1"
+          SCENE_STREAM_RUNS: "3"
+          ROOM_STREAM: "1"
+          ROOM_STREAM_RUNS: "3"
         run: make check
 
       - name: Keep results and logs

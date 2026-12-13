@@ -2,13 +2,18 @@
 # SPDX-License-Identifier: MIT
 #
 # Builds and runs the baseline example programs and writes one JSON line per
-# example to results/<commit>.jsonl (first line: run metadata). If RAYLIB_DIR is
-# set, also runs the Raylib image allocator integration benchmark.
+# example to results/<commit>.jsonl (first line: run metadata). SCENE_STREAM=1
+# adds the bounded scene-stream comparison; ROOM_STREAM=1 adds the Raylib room
+# asset lifecycle comparison; RAYLIB_DIR adds Raylib integrations.
 # Compare two runs with: diff <(jq -S . results/A.jsonl) <(jq -S . results/B.jsonl)
 #
 # Env:
 #   CPU=N   pin single-threaded examples to CPU N (default 2; empty = no pinning)
 #   OUT=f   output file (default results/<short-sha>[-dirty].jsonl)
+#   SCENE_STREAM=1  run the fixed-arena Memoman / Conte TLSF scene benchmark
+#   SCENE_STREAM_RUNS=N  paired runs to append (default 3 when enabled)
+#   ROOM_STREAM=1  run deterministic Raylib room load/revisit/unload comparisons
+#   ROOM_STREAM_RUNS=N  paired runs to aggregate (default 3 when enabled)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -66,6 +71,30 @@ for ex in "${EXAMPLES[@]}"; do
   echo "$line" >> "$OUT"
   echo "$ex: done"
 done
+
+if [[ "${SCENE_STREAM:-0}" == "1" ]]; then
+  if RUNS="${SCENE_STREAM_RUNS:-3}" scripts/run_scene_stream_benchmark.sh >> "$OUT"; then
+    echo "scene_stream: done"
+  else
+    echo '{"example":"scene_stream","error":"benchmark_failed"}' >> "$OUT"
+    echo "warning: scene_stream failed" >&2
+    status=1
+  fi
+fi
+
+if [[ "${ROOM_STREAM:-0}" == "1" ]]; then
+  room_start_lines=$(wc -l < "$OUT")
+  if RUNS="${ROOM_STREAM_RUNS:-3}" scripts/run_raylib_room_stream_benchmark.sh >> "$OUT"; then
+    echo "raylib_room_stream: done"
+  else
+    room_end_lines=$(wc -l < "$OUT")
+    if [[ "$room_end_lines" == "$room_start_lines" ]]; then
+      echo '{"example":"raylib_room_stream","error":"benchmark_failed"}' >> "$OUT"
+    fi
+    echo "warning: raylib_room_stream reported a failed workload" >&2
+    status=1
+  fi
+fi
 
 if [[ -n "${RAYLIB_DIR:-}" ]]; then
   if line=$(scripts/run_raylib_benchmark.sh); then

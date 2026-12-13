@@ -1,0 +1,13 @@
+# Aqueduct: the relic sits above a staggered climb.
+room 1 0 2 0 examples/shaders/resources/tiles_diffuse.png 80 45
+platform 0 760 1280 40
+platform 100 650 245 20
+platform 385 565 230 20
+platform 660 475 220 20
+platform 925 585 245 20
+platform 170 545 180 20
+platform 170 445 180 20
+enemy 510 541
+enemy 1010 561
+enemy 1110 736
+relic 255 417

@@ -1,0 +1,17 @@
+# Observatory: final room with denser platform and enemy placement.
+room 3 2 -1 0 examples/textures/resources/explosion.png 128 72
+platform 0 760 1280 40
+platform 65 660 190 20
+platform 300 570 190 20
+platform 545 475 190 20
+platform 790 570 190 20
+platform 1035 660 190 20
+platform 250 405 155 20
+platform 875 405 155 20
+enemy 145 636
+enemy 385 546
+enemy 625 451
+enemy 865 546
+enemy 1115 636
+enemy 475 736
+enemy 785 736

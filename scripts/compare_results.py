@@ -21,6 +21,10 @@ import sys
 IGNORED_KEYS = {
     "ticks_per_ns", "timer_overhead", "elapsed_s", "timer", "ops_per_s", "heap_rounds", "timing",
     "decode_ns", "unload_ns", "stream_ns", "frame_ns",
+    "frame_p50_ns", "frame_p95_ns", "frame_p99_ns", "frame_p999_ns", "frame_max_ns",
+    "alloc_p50_ns", "alloc_p95_ns", "alloc_p99_ns", "alloc_p999_ns", "alloc_max_ns",
+    "scene_load_p50_ns", "scene_load_max_ns", "scene_unload_p50_ns", "scene_unload_max_ns",
+    "pool_cycle_p50_ns", "pool_cycle_max_ns",
 }
 IGNORED_PREFIXES = ("multi_heap.threads",)
 
