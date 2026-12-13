@@ -81,7 +81,7 @@
       <h1>Memoman results</h1>
       <p class="sub">Allocator correctness, footprint, and performance by branch.</p>
     </div>
-    <label>Branch <select id="branch"></select></label>
+    <div style="display:flex;gap:12px;align-items:center"><label>Load local benchmark <input id="local-run" type="file" accept=".jsonl,.json,application/json,text/plain"></label><label>Branch <select id="branch"></select></label></div>
   </header>
   <div class="chips" id="chips"></div>
   <details class="card" id="changes" hidden><summary></summary><table class="status" id="changes_table"></table></details>
@@ -93,7 +93,9 @@
       <a href="#comparison">rlsf comparison</a>
       <a href="#speed">Speed</a>
       <a href="#latency">Latency</a>
+      <a href="#scene-stream">Scene streaming</a>
       <a href="#raylib">Raylib integration</a>
+      <a href="#room-stream">Raylib room streaming</a>
       <a href="#measured-performance">Measured performance</a>
     </nav>
     <h2 id="correctness">Correctness</h2>
@@ -144,6 +146,14 @@
       <div class="card"><h3>doc_store p99</h3><p>record store, realloc-grown fields, 64-byte aligned buffers</p><div class="chart"><canvas id="ds_lat"></canvas></div></div>
     </div>
 
+    <h2 id="scene-stream">Bounded scene streaming</h2>
+    <p class="sub" id="scene_stream_summary">A deterministic game-style workload keeps CPU-side assets alive while loading and releasing separately pooled scenes. Memoman and Conte TLSF use the same fixed budget.</p>
+    <div class="grid pair">
+      <div class="card"><h3>Frame work (µs)</h3><p>p50, p95, and p99 for frame allocations, object updates, and cleanup.</p><div class="chart"><canvas id="scene_stream_frames"></canvas></div></div>
+      <div class="card"><h3>Scene transitions (µs)</h3><p>Scene object load/unload and attach/detach of the scene pool.</p><div class="chart"><canvas id="scene_stream_transitions"></canvas></div></div>
+      <div class="card"><h3>Peak live memory (KiB)</h3><p>Requested bytes versus allocator block bytes, excluding the reserved control buffers.</p><div class="chart"><canvas id="scene_stream_memory"></canvas></div></div>
+      <div class="card"><h3>Free space shape</h3><p>Smallest observed largest-free-block / total-free-bytes ratio after churn; 1.0 means one free block.</p><div class="chart"><canvas id="scene_stream_shape"></canvas></div></div>
+    </div>
     <h2 id="raylib">Raylib image allocator workload</h2>
     <p class="sub" id="raylib_summary">A pinned Raylib image-decoding workload compares its default allocator with Memoman on the same asset lifecycle. It runs without a window or GPU context.</p>
     <div class="grid pair">
@@ -159,6 +169,27 @@
       <div class="card"><h3>Peak request vs Memoman used blocks (MiB)</h3><p>Peak live request bytes vs Memoman allocation block bytes including per-allocation headers.</p><div class="chart"><canvas id="raylib_scene_memory"></canvas></div></div>
       <div class="card"><h3>Allocator calls per frame</h3><p>Application-side requests, reallocations, and frees through Raylib's public memory functions.</p><div class="chart"><canvas id="raylib_scene_calls"></canvas></div></div>
       <div class="card"><h3>Command-buffer reallocs per 100 frames</h3><p>How often Raylib's realloc hook grows in place or moves the buffer.</p><div class="chart"><canvas id="raylib_scene_realloc"></canvas></div></div>
+    </div>
+    <h2>Raylib rendered workload</h2>
+    <p class="sub" id="raylib_windowed_summary">Load a local result JSONL from <code>make raylib-windowed-bench</code>. It renders the same particle scene while measuring frame-time tails and Raylib memory API churn with each backend.</p>
+    <div class="grid pair">
+      <div class="card"><h3>Rendered frame time (ms)</h3><p>p50, p95, p99, and maximum; includes Raylib drawing and presentation.</p><div class="chart"><canvas id="raylib_windowed_frames"></canvas></div></div>
+      <div class="card"><h3>Raylib allocation call time (µs)</h3><p>Per-frame MemAlloc/MemRealloc/MemFree section, excluding drawing.</p><div class="chart"><canvas id="raylib_windowed_alloc"></canvas></div></div>
+    </div>
+    <h2>Raylib shapes_simple_particles control</h2>
+    <p class="sub" id="raylib_particles_summary">This upstream sample allocates one fixed particle pool at startup. Load its JSONL result to compare the rendered simulation and pool-allocation time; there are no particle allocations during frames.</p>
+    <div class="grid pair">
+      <div class="card"><h3>Particle scene frame time (ms)</h3><p>p50, p95, p99, and maximum for the same deterministic particle sequence.</p><div class="chart"><canvas id="raylib_particles_frames"></canvas></div></div>
+      <div class="card"><h3>Fixed pool allocation (µs)</h3><p>One zeroed 108 KB particle array is allocated before the timed frames.</p><div class="chart"><canvas id="raylib_particles_alloc"></canvas></div></div>
+    </div>
+
+    <h2 id="room-stream">Raylib room streaming</h2>
+    <p class="sub" id="raylib_room_stream_summary">A deterministic headless room route compares libc with Memoman, Conte TLSF, and O1Heap. The pool allocators each receive a fresh 16 MiB arena by default; libc is unbounded.</p>
+    <div class="grid pair">
+      <div class="card"><h3>Room load p50 (ms)</h3><p>File read, image decode, selected-backend pixel copy, and parsed room allocations.</p><div class="chart"><canvas id="raylib_room_stream_load"></canvas></div></div>
+      <div class="card"><h3>Transition p50 (ms)</h3><p>Load the incoming room while the prior room remains resident, then release the prior resources.</p><div class="chart"><canvas id="raylib_room_stream_transition"></canvas></div></div>
+      <div class="card"><h3>Peak retained CPU memory (MiB)</h3><p>Requested bytes and allocator-reported usage/capacity. Pool allocators share the reported arena size; libc is unbounded.</p><div class="chart"><canvas id="raylib_room_stream_memory"></canvas></div></div>
+      <div class="card"><h3>Allocator call tails (µs)</h3><p>p50, p95, and p99 for game-owned allocation/free calls; image decoder scratch uses libc in both modes.</p><div class="chart"><canvas id="raylib_room_stream_allocator"></canvas></div></div>
     </div>
     <section aria-labelledby="measured-performance">
       <h2 id="measured-performance">Measured performance</h2>
@@ -267,7 +298,7 @@ function renderStatus() {
 function errorsOf(r) {
   return r.examples.reduce((sum, e) => sum + (e.integrity_errors || 0) + (e.validate_errors || 0) +
     (e.image_errors || 0) + (e.failures || 0) + (e.tracking_errors || 0) +
-    (String(e.example || "").startsWith("raylib_") && e.all_ok === false ? 1 : 0), 0);
+    (e.all_ok === false ? 1 : 0), 0);
 }
 
 function renderChanges() {
@@ -474,6 +505,32 @@ function render(branch) {
     { label: "Memoman in place", value: sceneReallocs("memoman", "realloc_in_place") },
     { label: "Memoman moved", value: sceneReallocs("memoman", "realloc_moved") },
   ]);
+  const windowed = (r) => ex(r, "raylib_windowed");
+  const windowedMetric = (backend, key, divisor=1) => (r) => {
+    const w=windowed(r), v=get(w, `${backend}.${key}`);
+    return !w || !w.all_ok || v == null ? null : v/divisor;
+  };
+  lineChart("raylib_windowed_frames", ["p50","p95","p99","max"].flatMap((p,i) => [
+    {label:`C ${p}`,value:windowedMetric("baseline",`frame_${p}_ns`,1e6),color:i},
+    {label:`Memoman ${p}`,value:windowedMetric("memoman",`frame_${p}_ns`,1e6),color:i,dash:true},
+  ]), {zero:false});
+  lineChart("raylib_windowed_alloc", ["p50","p95","p99","max"].flatMap((p,i) => [
+    {label:`C ${p}`,value:windowedMetric("baseline",`alloc_${p}_ns`,1e3),color:i},
+    {label:`Memoman ${p}`,value:windowedMetric("memoman",`alloc_${p}_ns`,1e3),color:i,dash:true},
+  ]), {zero:false});
+  const particles = (r) => ex(r, "raylib_simple_particles");
+  const particlesMetric = (backend,key,divisor=1) => (r) => {
+    const w=particles(r),v=get(w,`${backend}.${key}`);
+    return !w || !w.all_ok || v==null ? null : v/divisor;
+  };
+  lineChart("raylib_particles_frames", ["p50","p95","p99","max"].flatMap((p,i)=>[
+    {label:`C ${p}`,value:particlesMetric("baseline",`frame_${p}_ns`,1e6),color:i},
+    {label:`Memoman ${p}`,value:particlesMetric("memoman",`frame_${p}_ns`,1e6),color:i,dash:true},
+  ]),{zero:false});
+  lineChart("raylib_particles_alloc",[
+    {label:"C calloc",value:particlesMetric("baseline","pool_alloc_ns",1e3)},
+    {label:"Memoman pool",value:particlesMetric("memoman","pool_alloc_ns",1e3)},
+  ],{zero:false});
   const latestRay = runs.length ? ray(runs[runs.length - 1]) : null;
   const raySummary = document.getElementById("raylib_summary");
   if (latestRay) {
@@ -490,6 +547,66 @@ function render(branch) {
     sceneSummary.textContent = `Latest: ${latestScene.frames || 0} frames, ${Number(latestScene.arena_bytes || 0).toLocaleString()} B arena. ` +
       `Realloc stays/moves: C ${b.realloc_in_place || 0}/${b.realloc_moved || 0}; Memoman ${m.realloc_in_place || 0}/${m.realloc_moved || 0}. ` +
       `Workload integrity: ${latestScene.all_ok ? "passed" : "failed"}.`;
+  }
+  const latestWindowed=windowed(runs[runs.length-1]);
+  if (latestWindowed) {
+    const b=latestWindowed.baseline||{},m=latestWindowed.memoman||{};
+    document.getElementById("raylib_windowed_summary").textContent =
+      `${latestWindowed.frames} frames at ${latestWindowed.resolution}; matching workload hash ${b.hash===m.hash?"passed":"FAILED"}. `+
+      `Frame p99 C/Memoman: ${(b.frame_p99_ns/1e6).toFixed(3)}/${(m.frame_p99_ns/1e6).toFixed(3)} ms; `+
+      `allocator p50: ${(b.alloc_p50_ns/1e3).toFixed(3)}/${(m.alloc_p50_ns/1e3).toFixed(3)} µs.`;
+  }
+  const latestParticles=particles(runs[runs.length-1]);
+  if (latestParticles) {
+    const b=latestParticles.baseline||{},m=latestParticles.memoman||{};
+    document.getElementById("raylib_particles_summary").textContent=
+      `${latestParticles.frames} frames; ${latestParticles.capacity}-slot pool; ${b.allocations||0} allocation and ${b.frees||0} free calls per run. `+
+      `Both particle fingerprints ${b.fingerprint===m.fingerprint?"match":"DIFFER"}; peak queued ${b.peak_queued||0}; rejected spawns ${b.rejected||0}. `+
+      `Raylib commit ${String(latestParticles.raylib_commit||"unknown").slice(0,12)}; workload check ${latestParticles.all_ok?"passed":"failed"}.`;
+  }
+  const roomStream=(r)=>ex(r,"raylib_room_stream");
+  const roomMetric=(backend,key,divisor=1)=>(r)=>{
+    const w=roomStream(r),v=get(w,`${backend}.${key}`);
+    const data=w?.[backend];
+    return !w||v==null||(!data?.route_completed&&key.includes("time_ns"))?null:v/divisor;
+  };
+  lineChart("raylib_room_stream_load",[
+    {label:"libc",value:roomMetric("baseline","load_time_ns.p50",1e6)},
+    {label:"Memoman",value:roomMetric("memoman","load_time_ns.p50",1e6)},
+    {label:"Conte TLSF",value:roomMetric("conte_tlsf","load_time_ns.p50",1e6)},
+    {label:"O1Heap",value:roomMetric("o1heap","load_time_ns.p50",1e6)},
+  ],{zero:false});
+  lineChart("raylib_room_stream_transition",[
+    {label:"libc",value:roomMetric("baseline","transition_time_ns.p50",1e6)},
+    {label:"Memoman",value:roomMetric("memoman","transition_time_ns.p50",1e6)},
+    {label:"Conte TLSF",value:roomMetric("conte_tlsf","transition_time_ns.p50",1e6)},
+    {label:"O1Heap",value:roomMetric("o1heap","transition_time_ns.p50",1e6)},
+  ],{zero:false});
+  lineChart("raylib_room_stream_memory",[
+    {label:"libc requested",value:roomMetric("baseline","peak_live_requested_bytes",1048576)},
+    {label:"Memoman requested",value:roomMetric("memoman","peak_live_requested_bytes",1048576)},
+    {label:"Conte TLSF requested",value:roomMetric("conte_tlsf","peak_live_requested_bytes",1048576)},
+    {label:"O1Heap requested",value:roomMetric("o1heap","peak_live_requested_bytes",1048576)},
+    ...["memoman","conte_tlsf","o1heap"].map((b)=>({label:`${b} used`,value:roomMetric(b,"peak_used_block_bytes",1048576),dash:true})),
+    {label:"Arena budget",value:(r)=>{const w=roomStream(r);return !w?null:w.arena_bytes/1048576;}},
+  ]);
+  lineChart("raylib_room_stream_allocator",["p50","p95","p99"].flatMap((p,i)=>[
+    {label:`libc ${p}`,value:roomMetric("baseline",`allocator_call_ns.${p}`,1e3),color:i},
+    {label:`Memoman ${p}`,value:roomMetric("memoman",`allocator_call_ns.${p}`,1e3),color:i,dash:true},
+    {label:`TLSF ${p}`,value:roomMetric("conte_tlsf",`allocator_call_ns.${p}`,1e3),color:i},
+    {label:`O1Heap ${p}`,value:roomMetric("o1heap",`allocator_call_ns.${p}`,1e3),color:i,dash:true},
+  ]),{zero:false});
+  const latestRoomStream=roomStream(runs[runs.length-1]);
+  if(latestRoomStream){
+    const b=latestRoomStream.baseline||{},m=latestRoomStream.memoman||{},t=latestRoomStream.conte_tlsf||{},o=latestRoomStream.o1heap||{};
+    document.getElementById("raylib_room_stream_summary").textContent=
+      `Raylib ${String(latestRoomStream.raylib_commit||"unknown").slice(0,12)}; ${latestRoomStream.paired_runs||1} paired run(s); `+
+      `${latestRoomStream.rooms_visited} room visits (${latestRoomStream.room_revisits} revisits), ${latestRoomStream.blocked_gate_checks} locked-gate check. `+
+      `Peak requested libc/Memoman/TLSF/O1Heap `+
+      `${[b,m,t,o].map(x=>((x.peak_live_requested_bytes||0)/1048576).toFixed(2)).join("/")} MiB. `+
+      `Failures ${[b,m,t,o].map(x=>x.failures||0).join("/")}; O1Heap peak request `+
+      `${((o.peak_request_size_bytes||0)/1048576).toFixed(2)} MiB, OOM count ${o.oom_count||0}. `+
+      `All backends completed and matched: ${latestRoomStream.all_ok?"yes":"no"}.`;
   }
 }
 
@@ -510,14 +627,33 @@ async function main() {
     .filter((r) => r && r.run && Array.isArray(r.examples));
   if (!allRuns.length) { msg.textContent = "No runs recorded yet."; return; }
 
-  const branches = [...new Set(allRuns.map((r) => r.run.branch))];
-  const latestBranch = allRuns[allRuns.length - 1].run.branch;
   const sel = document.getElementById("branch");
-  sel.innerHTML = branches.map((b) => `<option value="${esc(b)}" ${b === latestBranch ? "selected" : ""}>${esc(b)}</option>`).join("");
+  const selectBranch = (requested) => {
+    const branches = [...new Set(allRuns.map((r) => r.run.branch))];
+    const latestBranch = requested || allRuns[allRuns.length - 1].run.branch;
+    sel.innerHTML = branches.map((b) => `<option value="${esc(b)}" ${b === latestBranch ? "selected" : ""}>${esc(b)}</option>`).join("");
+    render(latestBranch);
+  };
   sel.onchange = () => render(sel.value);
   msg.hidden = true;
   document.getElementById("content").hidden = false;
-  render(latestBranch);
+  selectBranch();
+  document.getElementById("local-run").onchange = async (event) => {
+    const file=event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+      const records=(await file.text()).split("\n").filter((line)=>line.trim()).map((line)=>JSON.parse(line));
+      const wrapped=records.filter((record)=>record && record.run && Array.isArray(record.examples));
+      const workloads=records.filter((record)=>record && typeof record.example === "string");
+      if (!wrapped.length && !workloads.length) throw new Error("No benchmark JSONL records found");
+      const local=wrapped.length ? wrapped : workloads.map((workload,index)=>({
+        run:{branch:"local-benchmark",commit:`local-${index+1}`,date:new Date(Date.now()+index).toISOString(),message:file.name},
+        examples:[workload],
+      }));
+      allRuns=allRuns.filter((record)=>record.run.branch!=="local-benchmark").concat(local);
+      selectBranch("local-benchmark");
+    } catch (error) { alert(`Could not load benchmark result: ${error.message}`); }
+  };
 }
 main();
 </script>
