@@ -364,6 +364,9 @@ static void block_trim_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
 static tlsf_block_t* block_locate_free(mm_t ctrl, size_t size) {
   int fl, sl;
   mapping_insert(size, &fl, &sl);
+#ifdef MEMOMAN_NO_BUILTINS
+  if ((unsigned)fl >= FL_INDEX_COUNT || (unsigned)sl >= SL_INDEX_COUNT) return NULL;
+#endif
   // start one class up, unless size is the smallest of its class or the classes are linear
   // Rounded payloads are alignment multiples minus the header. When the
   // header is smaller than alignment, they cannot hit a logarithmic bin boundary.
@@ -379,14 +382,33 @@ static tlsf_block_t* block_locate_free(mm_t ctrl, size_t size) {
   unsigned int sl_map = ctrl->sl_bitmap[fl] & ((~0U << sl) << up);
   if (!sl_map) {
     const unsigned int fl_map = ctrl->fl_bitmap & (~1U << fl);
-    if (fl_map) sl_map = ctrl->sl_bitmap[fl = ffs_u32(fl_map)];
+    if (fl_map) {
+      const int next_fl = ffs_u32(fl_map);
+#ifdef MEMOMAN_NO_BUILTINS
+      if ((unsigned)next_fl >= FL_INDEX_COUNT) return NULL;
+#endif
+      fl = next_fl;
+      sl_map = ctrl->sl_bitmap[fl];
+    }
   }
 #ifndef MEMOMAN_AB_EAGER_BIN_HEAD
-  if (sl_map) sl = ffs_u32(sl_map);
+  if (sl_map) {
+    const int next_sl = ffs_u32(sl_map);
+#ifdef MEMOMAN_NO_BUILTINS
+    if ((unsigned)next_sl >= SL_INDEX_COUNT) return NULL;
+#endif
+    sl = next_sl;
+  }
   tlsf_block_t* block = ctrl->blocks[fl][sl];
   if (!sl_map && block_size(block) < size) return NULL;
 #else
-  if (sl_map) block = ctrl->blocks[fl][sl = ffs_u32(sl_map)];
+  if (sl_map) {
+    const int next_sl = ffs_u32(sl_map);
+#ifdef MEMOMAN_NO_BUILTINS
+    if ((unsigned)next_sl >= SL_INDEX_COUNT) return NULL;
+#endif
+    block = ctrl->blocks[fl][sl = next_sl];
+  }
   else if (block_size(block) < size) return NULL; // block_null has size 0
 #endif
   // pop the head
