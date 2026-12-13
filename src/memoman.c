@@ -294,11 +294,13 @@ static void control_construct(mm_t ctrl) {
   for (unsigned i = 0; i < FL_INDEX_COUNT * SL_INDEX_COUNT; i++) head[i] = &ctrl->block_null;
 }
 
+#ifdef MEMOMAN_AB_LEGACY_FREE
 MM_INLINE void block_mark_as_free(tlsf_block_t* block) {
   tlsf_block_t* next = block_link_next(block);
   block_set_prev_free(next);
   block_set_free(block);
 }
+#endif
 
 MM_INLINE void block_mark_as_used(tlsf_block_t* block) {
   tlsf_block_t* next = block_next(block);
@@ -326,6 +328,7 @@ MM_INLINE tlsf_block_t* split_block(tlsf_block_t* block, size_t size) {
   return remainder;
 }
 
+#ifdef MEMOMAN_AB_LEGACY_FREE
 MM_INLINE tlsf_block_t* block_merge_prev(mm_t ctrl, tlsf_block_t* block) {
   if (block_is_prev_free(block)) {
     tlsf_block_t* prev = block_prev(block);
@@ -334,6 +337,7 @@ MM_INLINE tlsf_block_t* block_merge_prev(mm_t ctrl, tlsf_block_t* block) {
   }
   return block;
 }
+#endif
 
 MM_INLINE tlsf_block_t* block_merge_next(mm_t ctrl, tlsf_block_t* block) {
   tlsf_block_t* next = block_next(block);
