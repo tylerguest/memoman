@@ -23,9 +23,9 @@
 <rect x='170' y='63' width='84.1' height='26' fill='#a39282'/>
 <text x='158' y='81.0' font-size='14' fill='#1d1d1f' text-anchor='end'>umm_malloc</text>
 <text x='262.1' y='81.0' font-size='14' fill='#1d1d1f'>1202</text>
-<rect x='170' y='103' width='119.7' height='26' fill='#8a4b72'/>
+<rect x='170' y='103' width='108.8' height='26' fill='#8a4b72'/>
 <text x='158' y='121.0' font-size='14' fill='#1d1d1f' text-anchor='end' font-weight='700'>memoman</text>
-<text x='297.7' y='121.0' font-size='14' fill='#1d1d1f'>1710</text>
+<text x='286.8' y='121.0' font-size='14' fill='#1d1d1f'>1554</text>
 <rect x='170' y='143' width='136.6' height='26' fill='#a39282'/>
 <text x='158' y='161.0' font-size='14' fill='#1d1d1f' text-anchor='end'>o1heap</text>
 <text x='314.6' y='161.0' font-size='14' fill='#1d1d1f'>1952</text>

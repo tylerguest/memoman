@@ -2,6 +2,11 @@
 
 /* Inspect free-list and physical block state outside timed regions. */
 #include "../src/memoman.c"
+#ifdef WCET_COMPARE_RLSF
+#include "../bench/alloc_api.h"
+extern const bench_alloc_t bench_memoman;
+extern const bench_alloc_t bench_rlsf;
+#endif
 
 #include <stdint.h>
 #include <stdio.h>
@@ -76,7 +81,7 @@ typedef struct bench_case_t {
   bench_batch_fn batch_fn;
 } bench_case_t;
 
-static uint8_t pool[WCET_POOL_BYTES] __attribute__((aligned(16)));
+static uint8_t pool[WCET_POOL_BYTES] __attribute__((aligned(64)));
 static volatile uintptr_t sink;
 
 static void* memoman_create_with_pool(void* mem, size_t bytes) {
@@ -297,6 +302,36 @@ static int bench_malloc_same_bin_fallback(bench_ctx_t* ctx, uint64_t* samples, s
   return 1;
 }
 
+static int bench_malloc_own_bin_too_small(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  static uint8_t control[sizeof(struct mm_allocator)] __attribute__((aligned(64)));
+  static uint8_t arena[8192] __attribute__((aligned(64)));
+  const size_t request = align_size(4016);
+  const size_t available = request - ALIGNMENT;
+  tlsf_block_t* first = pool_first_block((mm_pool_t)arena);
+  const size_t bytes = (uintptr_t)first - (uintptr_t)arena + 2 * BLOCK_HEADER_OVERHEAD + available;
+  int request_fl, request_sl, available_fl, available_sl;
+  mapping_insert(request, &request_fl, &request_sl);
+  mapping_insert(available, &available_fl, &available_sl);
+  if (request_fl != available_fl || request_sl != available_sl) return 0;
+
+  mm_t heap = mm_create(control);
+  if (!heap || !mm_add_pool(heap, arena, bytes)) return 0;
+  for (size_t i = 0; i < count; i++) {
+    if (heap->fl_bitmap != (1u << request_fl) ||
+        heap->sl_bitmap[request_fl] != (1u << request_sl) ||
+        heap->blocks[request_fl][request_sl] != first || block_size(first) >= request) return 0;
+
+    uint64_t start = now_ns();
+    void* p = ctx->api->malloc_fn(heap, request);
+    uint64_t end = now_ns();
+
+    if (p) return 0;
+    samples[i] = end - start;
+    if (!mm_validate(heap) || heap->blocks[request_fl][request_sl] != first) return 0;
+  }
+  return 1;
+}
+
 static int bench_free_coalesce2(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
   for (size_t i = 0; i < count; i++) {
     if (!reset_checked(ctx, "free_coalesce2")) return 0;
@@ -408,6 +443,7 @@ static int bench_realloc_grow_inplace(bench_ctx_t* ctx, uint64_t* samples, size_
     void* a = ctx->api->malloc_fn(ctx->alloc, 256u);
     void* b = ctx->api->malloc_fn(ctx->alloc, 512u);
     if (!a || !b) return 0;
+    memset(a, 0x6d, 256u);
     ctx->api->free_fn(ctx->alloc, b);
 
     uint64_t start = now_ns();
@@ -419,6 +455,7 @@ static int bench_realloc_grow_inplace(bench_ctx_t* ctx, uint64_t* samples, size_
       fprintf(stderr, "mm_realloc_grow_inplace: pointer moved\n");
       return 0;
     }
+    for (size_t j = 0; j < 256u; j++) if (((unsigned char*)grown)[j] != 0x6d) return 0;
 
     sink ^= (uintptr_t)grown;
     samples[i] = end - start;
@@ -436,12 +473,14 @@ static int bench_realloc_move(bench_ctx_t* ctx, uint64_t* samples, size_t count)
     void* a = ctx->api->malloc_fn(ctx->alloc, 256u);
     void* guard = ctx->api->malloc_fn(ctx->alloc, 512u);
     if (!a || !guard) return 0;
+    memset(a, 0x3c, 256u);
 
     uint64_t start = now_ns();
     void* moved = ctx->api->realloc_fn(ctx->alloc, a, 1024u);
     uint64_t end = now_ns();
 
     if (!moved) return 0;
+    for (size_t j = 0; j < 256u; j++) if (((unsigned char*)moved)[j] != 0x3c) return 0;
 
     sink ^= (uintptr_t)moved;
     samples[i] = end - start;
@@ -451,6 +490,49 @@ static int bench_realloc_move(bench_ctx_t* ctx, uint64_t* samples, size_t count)
   }
 
   return validate_checked(ctx, "realloc_move");
+}
+
+static int bench_realloc_shrink_inplace(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (!reset_checked(ctx, "realloc_shrink_inplace")) return 0;
+    void* p = ctx->api->malloc_fn(ctx->alloc, 512u);
+    void* guard = ctx->api->malloc_fn(ctx->alloc, 64u);
+    if (!p || !guard) return 0;
+    memset(p, 0xb7, 512u);
+
+    uint64_t start = now_ns();
+    void* shrunk = ctx->api->realloc_fn(ctx->alloc, p, 128u);
+    uint64_t end = now_ns();
+
+    if (shrunk != p) return 0;
+    for (size_t j = 0; j < 128u; j++) if (((unsigned char*)shrunk)[j] != 0xb7) return 0;
+    samples[i] = end - start;
+    ctx->api->free_fn(ctx->alloc, shrunk);
+    ctx->api->free_fn(ctx->alloc, guard);
+  }
+  return validate_checked(ctx, "realloc_shrink_inplace");
+}
+
+static int bench_realloc_failure_preserves_original(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (!reset_checked(ctx, "realloc_failure_preserves_original")) return 0;
+    void* p = ctx->api->malloc_fn(ctx->alloc, 256u);
+    void* guard = ctx->api->malloc_fn(ctx->alloc, 512u);
+    if (!p || !guard) return 0;
+    memset(p, 0x91, 256u);
+
+    uint64_t start = now_ns();
+    void* grown = ctx->api->realloc_fn(ctx->alloc, p, WCET_POOL_BYTES);
+    uint64_t end = now_ns();
+
+    if (grown || ((unsigned char*)p)[0] != 0x91) return 0;
+    for (size_t j = 0; j < 256u; j++) if (((unsigned char*)p)[j] != 0x91) return 0;
+    samples[i] = end - start;
+    if (!ctx->api->validate_fn(ctx->alloc)) return 0;
+    ctx->api->free_fn(ctx->alloc, p);
+    ctx->api->free_fn(ctx->alloc, guard);
+  }
+  return validate_checked(ctx, "realloc_failure_preserves_original");
 }
 
 static int bench_malloc_after_realloc_guard(bench_ctx_t* ctx, uint64_t* samples, size_t count) {
@@ -821,17 +903,366 @@ static void print_single_backend_results(const bench_case_t* benches, const benc
   }
 }
 
+static void write_jsonl_suite(FILE* out, const char* suite, const bench_case_t* benches,
+                             const bench_result_t* results, size_t count,
+                             const bench_stats_t* timer_stats) {
+  const char* run_id = getenv("MEMOMAN_BENCH_RUN_ID");
+  const char* metadata_file = getenv("MEMOMAN_BENCH_METADATA_FILE");
+  if (!run_id) run_id = "unspecified";
+  if (!metadata_file) metadata_file = "unspecified";
+  for (size_t i = 0; i < count; i++) {
+    const bench_stats_t* s = &results[i].stats;
+    const unsigned batch = benches[i].batch_fn ? WCET_BATCH : 1u;
+    fprintf(out,
+      "{\"schema_version\":1,\"benchmark\":\"tlsf_path\",\"run_id\":\"%s\","
+      "\"suite\":\"%s\",\"backend\":\"memoman\",\"operation\":\"%s\","
+      "\"sample_unit\":\"ns_per_call\",\"timing_includes_clock_overhead\":true,"
+      "\"pool_bytes\":%u,\"rounds\":%u,\"samples_per_round\":%u,\"batch_size\":%u,"
+      "\"timer_method\":\"clock_gettime_monotonic_raw\",\"timer_pair_p50_ns\":%llu,"
+      "\"timer_pair_p99_ns\":%llu,\"metadata_file\":\"%s\",\"ok\":%s,"
+      "\"min_ns\":%llu,\"avg_ns\":%llu,\"max_ns\":%llu,\"p50_ns\":%llu,"
+      "\"p99_ns\":%llu,\"best_round_p50_ns\":%llu,\"worst_round_p99_ns\":%llu}\n",
+      run_id, suite, benches[i].name, (unsigned)WCET_POOL_BYTES, (unsigned)WCET_ROUNDS,
+      (unsigned)WCET_SAMPLES, batch,
+      (unsigned long long)timer_stats->p50, (unsigned long long)timer_stats->p99,
+      metadata_file, results[i].ok ? "true" : "false",
+      (unsigned long long)s->min, (unsigned long long)s->avg, (unsigned long long)s->max,
+      (unsigned long long)s->p50, (unsigned long long)s->p99,
+      (unsigned long long)s->best_p50, (unsigned long long)s->worst_p99);
+  }
+}
+
+static int write_jsonl_results(const bench_case_t* core, const bench_result_t* core_results, size_t core_count,
+                               const bench_case_t* attribution, const bench_result_t* attribution_results,
+                               size_t attribution_count, const bench_case_t* batched,
+                               const bench_result_t* batched_results, size_t batched_count,
+                               const bench_stats_t* timer_stats) {
+  const char* path = getenv("WCET_JSONL_PATH");
+  if (!path || !*path) return 1;
+  FILE* out = fopen(path, "w");
+  if (!out) {
+    perror("failed to open WCET_JSONL_PATH");
+    return 0;
+  }
+  write_jsonl_suite(out, "core", core, core_results, core_count, timer_stats);
+  write_jsonl_suite(out, "realloc_attribution", attribution, attribution_results, attribution_count, timer_stats);
+  write_jsonl_suite(out, "batched", batched, batched_results, batched_count, timer_stats);
+  const int ok = fclose(out) == 0;
+  return ok;
+}
+
+
+#ifdef WCET_COMPARE_RLSF
+/* Both backends see the same logical holes and requests. A subsequent refill
+ * checks that each whole hole is reusable. The memoman-only cases above also
+ * inspect physical headers and run mm_validate. */
+static int compare_alignment_batch(const bench_alloc_t* api, size_t align,
+                                   uint64_t* alloc_samples, uint64_t* free_samples) {
+  void* holes[WCET_BATCH];
+  void* guards[WCET_BATCH];
+  void* ptrs[WCET_BATCH];
+  size_t bytes = sizeof(pool);
+  if (api == &bench_rlsf) bytes -= api->overhead();
+  for (size_t i = 0; i < WCET_SAMPLES + WCET_WARMUP; i++) {
+    void* heap = api->init(pool, bytes);
+    if (!heap) return 0;
+    if (api == &bench_memoman) {
+      tlsf_block_t* first = pool_first_block(mm_get_pool(heap));
+      if ((uintptr_t)block_to_user(first) % 32 == 0 && !api->alloc(heap, 40, 16)) return 0;
+    }
+    for (size_t j = 0; j < WCET_BATCH; j++) {
+      holes[j] = api->alloc(heap, 320, 16);
+      guards[j] = api->alloc(heap, 40, 16);
+      if (!holes[j] || !guards[j] || (uintptr_t)holes[j] % 32 != 16) return 0;
+      memset(guards[j], 0xa5, 40);
+    }
+    for (size_t j = 0; j < WCET_BATCH; j++) api->free(heap, holes[j], 320, 16);
+
+    uint64_t start = now_ns();
+    for (size_t j = 0; j < WCET_BATCH; j++) ptrs[j] = api->alloc(heap, 256, align);
+    uint64_t allocated = now_ns();
+
+    for (size_t j = 0; j < WCET_BATCH; j++) {
+      if (ptrs[j] != (char*)holes[WCET_BATCH - 1 - j] + (align == 32 ? 16 : 0)) return 0;
+      if (api == &bench_memoman && !block_is_free(block_next(user_to_block(ptrs[j])))) return 0;
+    }
+
+    uint64_t free_start = now_ns();
+    for (size_t j = 0; j < WCET_BATCH; j++) api->free(heap, ptrs[j], 256, align);
+    uint64_t freed = now_ns();
+
+    /* A 304 B refill needs the merged hole and avoids rounding past its size class. */
+    for (size_t j = 0; j < WCET_BATCH; j++) {
+      if (api->alloc(heap, 304, 16) != holes[j]) return 0;
+      for (size_t k = 0; k < 40; k++)
+        if (((const unsigned char*)guards[j])[k] != 0xa5) return 0;
+    }
+    if (api == &bench_memoman && !mm_validate(heap)) return 0;
+    if (i >= WCET_WARMUP) {
+      alloc_samples[i - WCET_WARMUP] = allocated - start;
+      free_samples[i - WCET_WARMUP] = freed - free_start;
+    }
+  }
+  return 1;
+}
+
+/* Each group is left, target, right, then a live separator. A refill at
+ * the expected address needs the full span of the merged target and neighbors. */
+static int compare_free_batch(const bench_alloc_t* api, unsigned neighbors, uint64_t* samples) {
+  enum { LEFT = 1, RIGHT = 2 };
+  const size_t request = 256, align = 16, guard_size = 40;
+  const size_t refill = 240 + request * (!!(neighbors & LEFT) + !!(neighbors & RIGHT));
+  const size_t budget = sizeof(pool) - (api == &bench_rlsf ? api->overhead() : 0);
+  struct {
+    void* left;
+    void* target;
+    void* right;
+    void* guard;
+  } group[WCET_BATCH];
+
+  for (size_t i = 0; i < WCET_SAMPLES + WCET_WARMUP; i++) {
+    void* heap = api->init(pool, budget);
+    if (!heap) return 0;
+    for (size_t j = 0; j < WCET_BATCH; j++) {
+      group[j].left = api->alloc(heap, request, align);
+      group[j].target = api->alloc(heap, request, align);
+      group[j].right = api->alloc(heap, request, align);
+      group[j].guard = api->alloc(heap, guard_size, align);
+      if (!group[j].left || !group[j].target || !group[j].right || !group[j].guard) return 0;
+      if (!(neighbors & LEFT)) memset(group[j].left, 0x3a, request);
+      if (!(neighbors & RIGHT)) memset(group[j].right, 0x5c, request);
+      memset(group[j].guard, 0xa5, guard_size);
+    }
+    for (size_t j = 0; j < WCET_BATCH; j++) {
+      if (neighbors & LEFT) api->free(heap, group[j].left, request, align);
+      if (neighbors & RIGHT) api->free(heap, group[j].right, request, align);
+      if (api == &bench_memoman) {
+        tlsf_block_t* target = user_to_block(group[j].target);
+        if (block_is_prev_free(target) != !!(neighbors & LEFT) ||
+            block_is_free(block_next(target)) != !!(neighbors & RIGHT)) return 0;
+      }
+    }
+
+    const uint64_t start = now_ns();
+    for (size_t j = 0; j < WCET_BATCH; j++) api->free(heap, group[j].target, request, align);
+    const uint64_t end = now_ns();
+
+    for (size_t j = 0; j < WCET_BATCH; j++) {
+      void* base = neighbors & LEFT ? group[j].left : group[j].target;
+      if (api == &bench_memoman) {
+        tlsf_block_t* merged = (tlsf_block_t*)((char*)base - BLOCK_START_OFFSET);
+        void* successor = neighbors & RIGHT ? group[j].guard : group[j].right;
+        if (!block_is_free(merged) || block_next(merged) != user_to_block(successor)) return 0;
+      }
+    }
+    for (size_t j = WCET_BATCH; j > 0; j--) {
+      const size_t k = j - 1;
+      void* base = neighbors & LEFT ? group[k].left : group[k].target;
+      if (api->alloc(heap, refill, align) != base) return 0;
+      if (!(neighbors & LEFT)) {
+        const unsigned char* left = group[k].left;
+        for (size_t n = 0; n < request; n++) if (left[n] != 0x3a) return 0;
+      }
+      if (!(neighbors & RIGHT)) {
+        const unsigned char* right = group[k].right;
+        for (size_t n = 0; n < request; n++) if (right[n] != 0x5c) return 0;
+      }
+      const unsigned char* guard = group[k].guard;
+      for (size_t n = 0; n < guard_size; n++) if (guard[n] != 0xa5) return 0;
+    }
+    if (api == &bench_memoman && !mm_validate(heap)) return 0;
+    if (i >= WCET_WARMUP) samples[i - WCET_WARMUP] = end - start;
+  }
+  return 1;
+}
+
+static int compare_free(void) {
+  static uint64_t samples[WCET_SAMPLES];
+  static bench_stats_t rounds[2][4][WCET_ROUNDS];
+  const bench_alloc_t* backends[] = {&bench_memoman, &bench_rlsf};
+  const char* neighbors[] = {"none", "left", "right", "both"};
+  for (size_t round = 0; round < WCET_ROUNDS; round++) {
+    for (size_t i = 0; i < 2; i++) {
+      const size_t backend = round % 2 ? 1 - i : i;
+      for (unsigned j = 0; j < 4; j++) {
+        const unsigned n = round % 2 ? 3 - j : j;
+        if (!compare_free_batch(backends[backend], n, samples)) {
+          fprintf(stderr, "%s: free with %s free neighbors fixture failed\n", backends[backend]->name, neighbors[n]);
+          return 1;
+        }
+        rounds[backend][n][round] = summarize(samples, WCET_SAMPLES);
+      }
+    }
+  }
+
+  puts("\nMatched free of 256 B requests at 16 B alignment");
+  printf("%-10s %-10s %12s %12s\n", "allocator", "neighbors", "p50 ns/call", "p99 ns/call");
+  for (size_t backend = 0; backend < 2; backend++) {
+    for (unsigned n = 0; n < 4; n++) {
+      const bench_stats_t s = summarize_rounds(rounds[backend][n], WCET_ROUNDS);
+      printf("%-10s %-10s %12.2f %12.2f\n", backends[backend]->name, neighbors[n],
+        (double)s.p50 / WCET_BATCH, (double)s.p99 / WCET_BATCH);
+    }
+  }
+  return 0;
+}
+
+/* Independent heaps let every timed free remove a bin head with the
+ * same bitmap state. The allocations and guards match across all three cases. */
+enum head_case { KEEP_BIN, CLEAR_BIN, CLEAR_TIER, HEAD_CASES };
+enum { HEAD_BATCH = 16, HEAD_ARENA_BYTES = 4096 };
+
+static int time_bin_head(enum head_case condition, uint64_t* samples) {
+  static unsigned char arenas[HEAD_BATCH][HEAD_ARENA_BYTES] __attribute__((aligned(64)));
+  struct {
+    mm_t heap;
+    void* target;
+    tlsf_block_t* guard;
+    tlsf_block_t* same_bin_peer;
+    int fl, sl;
+    unsigned expected_sl;
+  } fixtures[HEAD_BATCH];
+
+  for (size_t i = 0; i < WCET_SAMPLES + WCET_WARMUP; i++) {
+    for (size_t j = 0; j < HEAD_BATCH; j++) {
+      mm_t heap = mm_create_with_pool(arenas[j], sizeof arenas[j]);
+      if (!heap) return 0;
+      void* target = mm_malloc(heap, 256);
+      void* neighbor = mm_malloc(heap, 256);
+      void* guard = mm_malloc(heap, 40);
+      void* same_bin = mm_malloc(heap, 256);
+      void* separator = mm_malloc(heap, 40);
+      void* same_tier = mm_malloc(heap, 320);
+      void* tail_guard = mm_malloc(heap, 40);
+      if (!target || !neighbor || !guard || !same_bin || !separator || !same_tier || !tail_guard) return 0;
+
+      tlsf_block_t* neighbor_block = user_to_block(neighbor);
+      tlsf_block_t* same_bin_block = user_to_block(same_bin);
+      int fl, sl, tier_fl, tier_sl, peer_fl, peer_sl;
+      mapping_insert(block_size(neighbor_block), &fl, &sl);
+      mapping_insert(block_size(user_to_block(same_tier)), &tier_fl, &tier_sl);
+      mapping_insert(block_size(same_bin_block), &peer_fl, &peer_sl);
+      if (fl != tier_fl || sl == tier_sl || fl != peer_fl || sl != peer_sl) return 0;
+
+      if (condition == KEEP_BIN) mm_free(heap, same_bin);
+      if (condition == CLEAR_BIN) mm_free(heap, same_tier);
+      mm_free(heap, neighbor);
+
+      unsigned expected_sl = condition == KEEP_BIN ? 1u << sl :
+                             condition == CLEAR_BIN ? 1u << tier_sl : 0;
+      tlsf_block_t* peer = condition == KEEP_BIN ? same_bin_block : &heap->block_null;
+      tlsf_block_t* target_block = user_to_block(target);
+      tlsf_block_t* guard_block = user_to_block(guard);
+      if (block_is_prev_free(target_block) || block_next(target_block) != neighbor_block ||
+          block_next(neighbor_block) != guard_block || !block_is_free(neighbor_block) ||
+          heap->blocks[fl][sl] != neighbor_block || neighbor_block->prev_free != &heap->block_null ||
+          neighbor_block->next_free != peer || heap->sl_bitmap[fl] != (expected_sl | (1u << sl))) return 0;
+      fixtures[j].heap = heap;
+      fixtures[j].target = target;
+      fixtures[j].guard = guard_block;
+      fixtures[j].same_bin_peer = peer;
+      fixtures[j].fl = fl;
+      fixtures[j].sl = sl;
+      fixtures[j].expected_sl = expected_sl;
+    }
+
+    const uint64_t start = now_ns();
+    for (size_t j = 0; j < HEAD_BATCH; j++) mm_free(fixtures[j].heap, fixtures[j].target);
+    const uint64_t end = now_ns();
+
+    for (size_t j = 0; j < HEAD_BATCH; j++) {
+      mm_t heap = fixtures[j].heap;
+      int fl = fixtures[j].fl, sl = fixtures[j].sl;
+      tlsf_block_t* merged = (tlsf_block_t*)((char*)fixtures[j].target - BLOCK_START_OFFSET);
+      if (!block_is_free(merged) || block_next(merged) != fixtures[j].guard ||
+          heap->blocks[fl][sl] != fixtures[j].same_bin_peer ||
+          heap->sl_bitmap[fl] != fixtures[j].expected_sl ||
+          !!(heap->fl_bitmap & (1u << fl)) != !!fixtures[j].expected_sl ||
+          !mm_validate(heap)) return 0;
+    }
+    if (i >= WCET_WARMUP) samples[i - WCET_WARMUP] = end - start;
+  }
+  return 1;
+}
+
+static int compare_bin_heads(void) {
+  static uint64_t samples[WCET_SAMPLES];
+  static bench_stats_t rounds[HEAD_CASES][WCET_ROUNDS];
+  const char* names[] = {"bin stays populated", "bin empties, tier stays", "bin and tier empty"};
+  for (size_t round = 0; round < WCET_ROUNDS; round++) {
+    for (size_t i = 0; i < HEAD_CASES; i++) {
+      enum head_case condition = round % 2 ? HEAD_CASES - 1 - i : i;
+      if (!time_bin_head(condition, samples)) {
+        fprintf(stderr, "memoman: %s fixture failed\n", names[condition]);
+        return 1;
+      }
+      rounds[condition][round] = summarize(samples, WCET_SAMPLES);
+    }
+  }
+  printf("\nMemoman right-neighbor bin-head removal, %u independent heaps per batch\n", (unsigned)HEAD_BATCH);
+  printf("%-25s %12s %12s\n", "after removal", "p50 ns/call", "p99 ns/call");
+  for (size_t i = 0; i < HEAD_CASES; i++) {
+    const bench_stats_t s = summarize_rounds(rounds[i], WCET_ROUNDS);
+    printf("%-25s %12.2f %12.2f\n", names[i], (double)s.p50 / HEAD_BATCH, (double)s.p99 / HEAD_BATCH);
+  }
+  return 0;
+}
+
+static int compare_alignment(void) {
+  static uint64_t alloc_samples[WCET_SAMPLES], free_samples[WCET_SAMPLES];
+  static bench_stats_t rounds[2][2][2][WCET_ROUNDS];
+  const bench_alloc_t* backends[] = {&bench_memoman, &bench_rlsf};
+  const size_t aligns[] = {16, 32};
+  const char* operations[] = {"alloc", "free"};
+  printf("Matched 256 B requests, %u-byte total budget, %u calls per batch\n",
+    WCET_POOL_BYTES, WCET_BATCH);
+  printf("%-10s %8s %-7s %12s %12s\n", "allocator", "align B", "op", "p50 ns/call", "p99 ns/call");
+  for (size_t round = 0; round < WCET_ROUNDS; round++) {
+    for (size_t i = 0; i < 2; i++) {
+      /* Reverse backend and alignment order every other round. */
+      size_t backend = round % 2 ? 1 - i : i;
+      for (size_t j = 0; j < 2; j++) {
+        size_t a = round % 2 ? 1 - j : j;
+        if (!compare_alignment_batch(backends[backend], aligns[a], alloc_samples, free_samples)) {
+          fprintf(stderr, "%s: %zu B alignment fixture failed\n", backends[backend]->name, aligns[a]);
+          return 1;
+        }
+        rounds[backend][a][0][round] = summarize(alloc_samples, WCET_SAMPLES);
+        rounds[backend][a][1][round] = summarize(free_samples, WCET_SAMPLES);
+      }
+    }
+  }
+  for (size_t backend = 0; backend < 2; backend++) {
+    for (size_t a = 0; a < 2; a++) {
+      for (size_t op = 0; op < 2; op++) {
+        bench_stats_t s = summarize_rounds(rounds[backend][a][op], WCET_ROUNDS);
+        printf("%-10s %8zu %-7s %12.2f %12.2f\n", backends[backend]->name, aligns[a], operations[op],
+          (double)s.p50 / WCET_BATCH, (double)s.p99 / WCET_BATCH);
+      }
+    }
+  }
+  return 0;
+}
+#endif
 
 int main(void) {
+#ifdef WCET_COMPARE_RLSF
+  int status = compare_alignment();
+  if (!status) status = compare_free();
+  return status ? status : compare_bin_heads();
+#endif
   static const bench_case_t core_benches[] = {
     {"malloc_higher_tier", bench_malloc_higher_tier, NULL},
     {"malloc_same_bin_fallback", bench_malloc_same_bin_fallback, NULL},
+    {"malloc_own_bin_too_small", bench_malloc_own_bin_too_small, NULL},
     {"free_coalesce2", bench_free_coalesce2, NULL},
     {"malloc_small", bench_malloc_small, NULL},
     {"free_no_coalesce", bench_free_no_coalesce, NULL},
     {"memalign_padded", bench_memalign_padded, NULL},
     {"realloc_grow_inplace", bench_realloc_grow_inplace, NULL},
     {"realloc_move", bench_realloc_move, NULL},
+    {"realloc_shrink_inplace", bench_realloc_shrink_inplace, NULL},
+    {"realloc_failure_preserves_original", bench_realloc_failure_preserves_original, NULL},
   };
 
   static const bench_case_t attribution_benches[] = {
@@ -924,6 +1355,16 @@ int main(void) {
   print_single_backend_results(attribution_benches, memoman_attribution, attribution_count);
   printf("\nBatched timing\n");
   print_single_backend_results(batched_benches, memoman_batched, batched_count);
+
+  if (!write_jsonl_results(core_benches, memoman_core, core_count,
+                           attribution_benches, memoman_attribution, attribution_count,
+                           batched_benches, memoman_batched, batched_count, &timer_stats)) {
+    free(samples);
+    free(memoman_core);
+    free(memoman_attribution);
+    free(memoman_batched);
+    return 1;
+  }
 
   free(samples);
   free(memoman_core);

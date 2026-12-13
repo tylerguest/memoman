@@ -2,6 +2,10 @@
 #include "../alloc_api.h"
 #include "memoman.h"
 
+#ifndef BENCH_MEMOMAN_NAME
+#define BENCH_MEMOMAN_NAME "memoman"
+#endif
+
 static size_t overhead(void) { return mm_size(); }
 static void* init(void* arena, size_t len) { return mm_create_with_pool(arena, len); }
 
@@ -15,4 +19,4 @@ static void dealloc(void* st, void* p, size_t size, size_t align) {
   mm_free((mm_t)st, p);
 }
 
-const bench_alloc_t bench_memoman = {"memoman", BENCH_MEMOMAN_VERSION, 1, overhead, init, alloc, dealloc};
+const bench_alloc_t bench_memoman = {BENCH_MEMOMAN_NAME, BENCH_MEMOMAN_VERSION, 1, overhead, init, alloc, dealloc};

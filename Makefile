@@ -1,4 +1,5 @@
 CC = gcc
+CARGO ?= $(shell command -v cargo 2>/dev/null || { test -x "$$HOME/.cargo/bin/cargo" && printf '%s' "$$HOME/.cargo/bin/cargo"; })
 BASE_FLAGS = -Wall -Wextra -std=c99 -Isrc
 CFLAGS = $(BASE_FLAGS) -g
 SRC = src/memoman.c
@@ -10,6 +11,8 @@ EXTRAS_DIR = extras
 EXTRAS_BIN_DIR = $(EXTRAS_DIR)/bin
 HIST_BIN = $(EXTRAS_BIN_DIR)/latency_histogram
 WCET_BIN = $(EXTRAS_BIN_DIR)/wcet_benchmark
+PATH_EDGES_BIN = $(EXTRAS_BIN_DIR)/memoman_path_edges
+PATH_COMPARE_BIN = $(EXTRAS_BIN_DIR)/tlsf_path_compare
 BENCH_BIN = $(EXTRAS_BIN_DIR)/benchmark_suite
 EXAMPLES_BIN_DIR = examples/bin
 # Baseline workloads (one JSON result line each); run them with scripts/run_examples.sh.
@@ -29,7 +32,7 @@ DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
 .PHONY: all clean debug benchmark run check check-wasm lib install raylib-bench raylib-windowed-bench raylib-simple-particles-bench raylib-arena-game raylib-room-stream-bench scene-stream-bench
 .PHONY: extras bench bench-compare
-.PHONY: wcet
+.PHONY: wcet wcet-compare tlsf-path-bench tlsf-bench
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
 .PHONY: soak soak_debug
 .PHONY: soak_30
@@ -113,6 +116,38 @@ $(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(WCET_BIN) $(EXTRAS_DIR)/wcet_benchmark.c
 
+# Run Memoman-only internal paths, matched Memoman-vs-Conte API paths, optional
+# Memoman-vs-rlsf controls, and separate instrumented Memoman churn attribution.
+tlsf-path-bench: wcet $(PATH_EDGES_BIN) $(PATH_COMPARE_BIN) build/churn-profile
+	@mkdir -p build/tlsf-path-bench
+	@if [ -n "$(CPU)" ] && ! command -v taskset >/dev/null 2>&1; then echo "CPU pinning requested but taskset is unavailable" >&2; exit 2; fi
+	@{ printf 'commit='; git rev-parse HEAD; printf 'working_tree='; if [ -z "$$(git status --porcelain)" ]; then echo clean; else echo dirty; fi; printf 'compiler='; $(CC) --version | head -n 1; printf 'wcet_flags=$(BASE_FLAGS) -O3 -flto -DNDEBUG\n'; printf 'path_edge_flags=$(BASE_FLAGS) -O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4\n'; printf 'path_compare_flags=-std=c11 -O3 -DNDEBUG -Wall -Wextra -Werror\n'; printf 'churn_flags=$(BASE_FLAGS) -O2 -DNDEBUG -DBENCH_CHURN_PROFILE -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4\n'; printf 'scene_stream_flags=-O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=20 -DMEMOMAN_SL_LOG2=4\n'; uname -a; sha256sum src/memoman.c extras/wcet_benchmark.c extras/memoman_path_edges.c extras/tlsf_path_compare.c bench/stress.c bench/churn_profile.c bench/scene_stream.c bench/third_party/tlsf/tlsf.c; } > build/tlsf-path-bench/metadata.txt
+	@if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" env WCET_JSONL_PATH=build/tlsf-path-bench/memoman-paths.jsonl MEMOMAN_BENCH_RUN_ID="$$(date -u +%Y%m%dT%H%M%SZ)" MEMOMAN_BENCH_METADATA_FILE=build/tlsf-path-bench/metadata.txt ./$(WCET_BIN) > build/tlsf-path-bench/memoman-paths.txt; else WCET_JSONL_PATH=build/tlsf-path-bench/memoman-paths.jsonl MEMOMAN_BENCH_RUN_ID="$$(date -u +%Y%m%dT%H%M%SZ)" MEMOMAN_BENCH_METADATA_FILE=build/tlsf-path-bench/metadata.txt ./$(WCET_BIN) > build/tlsf-path-bench/memoman-paths.txt; fi
+	@if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" ./$(PATH_EDGES_BIN) > build/tlsf-path-bench/memoman-path-edges.jsonl; else ./$(PATH_EDGES_BIN) > build/tlsf-path-bench/memoman-path-edges.jsonl; fi
+	@if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" ./$(PATH_COMPARE_BIN) > build/tlsf-path-bench/memoman-vs-conte-paths.jsonl; else ./$(PATH_COMPARE_BIN) > build/tlsf-path-bench/memoman-vs-conte-paths.jsonl; fi
+	@if command -v "$(CARGO)" >/dev/null 2>&1; then \
+	  $(MAKE) wcet-compare >/dev/null && \
+	  if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" ./build/wcet/compare > build/tlsf-path-bench/memoman-vs-rlsf.txt; else ./build/wcet/compare > build/tlsf-path-bench/memoman-vs-rlsf.txt; fi; \
+	else echo "Skipped optional Memoman-vs-rlsf run: $(CARGO) not found" > build/tlsf-path-bench/memoman-vs-rlsf.txt; fi
+	@if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" env MEMOMAN_PROFILE_RUN_ID="$$(date -u +%Y%m%dT%H%M%SZ)" ./build/churn-profile churn > build/tlsf-path-bench/memoman-churn-profile.jsonl; else MEMOMAN_PROFILE_RUN_ID="$$(date -u +%Y%m%dT%H%M%SZ)" ./build/churn-profile churn > build/tlsf-path-bench/memoman-churn-profile.jsonl; fi
+	@echo "Wrote focused benchmark results to build/tlsf-path-bench/"
+
+$(PATH_EDGES_BIN): extras/memoman_path_edges.c $(SRC) $(LIB_HEADERS)
+	@mkdir -p $(EXTRAS_BIN_DIR)
+	$(CC) $(BASE_FLAGS) -O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -o $@ $<
+
+$(PATH_COMPARE_BIN): extras/tlsf_path_compare.c $(SRC)
+	@mkdir -p $(EXTRAS_BIN_DIR)
+	@bench/fetch.sh tlsf
+	$(CC) -std=c11 -O3 -DNDEBUG -Wall -Wextra -Werror -DMEMOMAN_MAX_BLOCK_LOG2=20 -DMEMOMAN_SL_LOG2=4 -o $@ extras/tlsf_path_compare.c $(SRC) bench/third_party/tlsf/tlsf.c
+
+# The full local benchmark pass combines controlled paths and attribution with
+# the application-style Memoman-vs-Conte-TLSF scene lifecycle workload.
+tlsf-bench:
+	$(MAKE) tlsf-path-bench CPU="$(CPU)"
+	$(MAKE) scene-stream-bench RUNS="$${RUNS:-5}"
+	@echo "Benchmark pass complete: build/tlsf-path-bench/ and build/scene-stream/latest.jsonl"
+
 examples: $(EXAMPLE_BINS)
 
 # Raylib integration benchmark; expects a source checkout in ../raylib by default.
@@ -137,7 +172,7 @@ raylib-room-stream-bench:
 
 # Bounded-memory scene transitions, compared against pinned Conte TLSF.
 scene-stream-bench:
-	@RUNS="$${RUNS:-1}" RESULT_FILE="$${RESULT_FILE:-build/scene-stream/latest.jsonl}" scripts/run_scene_stream_benchmark.sh
+	@RUNS="$${RUNS:-5}" RESULT_FILE="$${RESULT_FILE:-build/scene-stream/latest.jsonl}" scripts/run_scene_stream_benchmark.sh
 
 $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES): %: $(EXAMPLES_BIN_DIR)/%
 
@@ -210,3 +245,106 @@ run: $(TEST_BINS)
 .PHONY: coverage
 coverage:
 	+@bash scripts/coverage.sh
+
+.PHONY: churn-profile
+churn-profile: build/churn-profile
+	./build/churn-profile churn
+
+build/churn-profile: bench/stress.c bench/churn_profile.c bench/churn_profile.h bench/alloc_api.h $(SRC) $(LIB_HEADERS)
+	@mkdir -p build
+	$(CC) $(BASE_FLAGS) -O2 -DNDEBUG -DBENCH_CHURN_PROFILE -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 \
+	  -o $@ bench/stress.c bench/churn_profile.c
+
+.PHONY: wcet-compare
+wcet-compare:
+	$(CARGO) build --quiet --release --locked --manifest-path bench/rlsf_ffi/Cargo.toml --target-dir build/wcet/cargo
+	$(CC) $(BASE_FLAGS) -O3 -DNDEBUG -DBENCH_MEMOMAN_VERSION='"comparison"' -DWCET_COMPARE_RLSF \
+	  -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DWCET_POOL_BYTES=71680u \
+	  -DWCET_SAMPLES=4000u -DWCET_WARMUP=100u \
+	  -o build/wcet/compare extras/wcet_benchmark.c bench/adapters/memoman.c bench/adapters/rlsf.c \
+	  build/wcet/cargo/release/librlsf_ffi.a -lpthread -ldl
+
+.PHONY: allocation-tail-profile
+allocation-tail-profile: build/churn-profile
+	@for run in 1 2 3; do \
+	  MEMOMAN_PROFILE_RUN_ID="tail-$$run" $(if $(CPU),taskset -c "$(CPU)") ./build/churn-profile allocation-tail || exit; \
+	done
+
+.PHONY: alignment-experiments
+alignment-experiments: build/churn-profile $(PATH_EDGES_BIN)
+	@mkdir -p build/tlsf-path-bench
+	@$(MAKE) --no-print-directory allocation-tail-profile CPU="$(CPU)" > build/tlsf-path-bench/allocation-tail.jsonl
+	@for run in 1 2 3; do \
+	  $(if $(CPU),taskset -c "$(CPU)") ./$(PATH_EDGES_BIN) --alignment-matrix || exit; \
+	done > build/tlsf-path-bench/alignment-matrix.txt
+	@echo "Alignment experiment results are in build/tlsf-path-bench/"
+
+.PHONY: alignment-head-ab
+alignment-head-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/alignment-head-ab" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_ALIGN32_HEAD" \
+	  bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),8)"
+
+.PHONY: fused-split-ab
+fused-split-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/fused-split-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_AB_LEGACY_ALLOC_SPLIT" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: class-start-ab
+class-start-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/class-start-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_CLASS_START" \
+	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: unlink-head-ab
+unlink-head-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/unlink-head-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_UNLINK_HEAD" \
+	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: outline-unlink-ab
+outline-unlink-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/outline-unlink-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_OUTLINE_UNLINK" \
+	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: fused-free-ab
+fused-free-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/fused-free-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_AB_LEGACY_FREE" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: size-build-ab
+size-build-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/size-build-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -Os -flto" \
+	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: footprint-compare
+footprint-compare:
+	@SIZE_ONLY=1 OUT="$(CURDIR)/build/footprint-compare/speed" \
+	  BUILD_DIR="$(CURDIR)/build/footprint-compare/build-speed" bench/run.sh
+	@SIZE_ONLY=1 BENCH_OPT="-Oz -flto" CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
+	  OUT="$(CURDIR)/build/footprint-compare/size" \
+	  BUILD_DIR="$(CURDIR)/build/footprint-compare/build-size" bench/run.sh
+
+.PHONY: lazy-bin-head-ab
+lazy-bin-head-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/lazy-bin-head-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_AB_EAGER_BIN_HEAD" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: shared-alloc-ab
+shared-alloc-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/shared-alloc-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_SHARED_ALLOC" \
+	  BENCH_AB_EXTRA_MODES="natural tail" bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"

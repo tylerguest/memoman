@@ -82,7 +82,9 @@ Measured against the alternatives (see below); the review tracks each one with a
 ## Measured Performance
 
 Cost of one free + allocate pair at steady state on a 70 KiB arena (up to 256 live blocks), for ten
-request-size ranges. Lower is better; each violin is the spread of 2,000 batch means, the tick is the median.
+request-size ranges. Lower is better; each violin shows a representative 2,000-sample subset from
+14,000 batch means pooled across seven independent process runs. Allocator order rotates through all
+seven positions; the tick is the median computed from all 14,000 batch means.
 The methodology follows [rlsf](https://github.com/yvt/rlsf)'s benchmark (`bench/stress.c`). Each allocator
 runs in a configuration sized for this arena: rlsf as `Tlsf<u16, u16, 12, 16>` (its own benchmark's), memoman
 with the matching layout (`MEMOMAN_MAX_BLOCK_LOG2=17`, `MEMOMAN_SL_LOG2=4`; `MEMOMAN_CFLAGS=` for the default).
@@ -119,8 +121,10 @@ The same on **WebAssembly** (wasm32, wasi-sdk), where libc is linked statically 
 ![Code bytes linked for init, allocate and free per allocator on wasm32](docs/bench/size_wasm.svg)
 
 Competitors are downloaded at build time from pinned, checksummed versions (`bench/fetch.sh`); none are
-kept in this repo. Regenerate everything with `make bench-compare` (needs `cargo` for rlsf, and
-`rustup target add wasm32-wasip1` for its wasm size).
+kept in this repo. Regenerate everything with `make bench-compare` (needs Cargo for rlsf, and
+`rustup target add wasm32-wasip1` for its wasm size). The default run does seven repetitions and keeps
+each full raw process result under `build/bench-runs/<run-id>/`; `REPEATS`, `BATCHES`, `RAW_DIR`, and
+`SAMPLE_LIMIT` can be set when invoking `bench/run.sh` directly.
 Times are TSC ticks on the machine named under each chart; compare allocators within a chart, not across
 machines.
 
@@ -173,8 +177,9 @@ The Raylib game requires the checkout in `../raylib` by default; set `RAYLIB_DIR
 four-room platforming prototype with authored room files, persistent enemy/relic state, and a relic-gated
 dash route. Room source, parsed geometry, tile/collision grids, and retained decoded PNG pixels use the
 selected backend; Raylib's decoder scratch, window, and GPU allocations stay on libc/graphics APIs.
-`make raylib-room-stream-bench RUNS=5` runs the headless paired route and writes a dashboard-loadable
-record to `build/raylib-room-stream/latest.jsonl`; load it with the dashboard's **Load local benchmark** control.
+`make raylib-room-stream-bench RUNS=5` automatically runs campaign, backtracking, and large-room churn
+routes headlessly and writes dashboard-loadable records
+to `build/raylib-room-stream/latest.jsonl`; load it with the dashboard's **Load local benchmark** control.
 The three pool allocators receive the same fresh 16 MiB arena by default; libc is the unbounded system reference.
 Set `ARENA_MB=8` to run a tighter capacity check (O1Heap may fail this route due to simultaneous large room images).
 See
@@ -184,12 +189,34 @@ Pin benchmark runs to one CPU (`taskset -c N`) for stable numbers.
 
 ### Bounded allocator paths
 
-`make wcet` builds a harness that checks higher-tier search, same-bin fallback, padded alignment,
-and coalescing with two free neighbors. It times the allocator call and checks the resulting heap
-outside the timed interval. On the 16 B natural alignment build it also reports batched 256 B
-allocation and free timings for matched natural and padded 32 B requests. The reported
-percentiles and maxima include timer overhead and can
-vary with scheduling. A measured maximum is an observation for that run.
+`make wcet` builds a Memoman-only harness that checks higher-tier search, own-bin fallback and
+too-small-head failure, padded alignment, coalescing, and realloc growth, movement, shrink, and
+failure preservation. It times the allocator call and checks the resulting heap outside the timed
+interval. On the 16 B natural alignment build it also reports batched 256 B allocation and free
+timings for matched natural and padded 32 B requests. The reported percentiles and maxima include
+timer overhead and can vary with scheduling. A measured maximum is an observation for that run.
+
+Run the full local benchmark pass with:
+
+```bash
+make tlsf-bench RUNS=5
+# Optional: pin the focused path runs to an available CPU.
+make tlsf-bench RUNS=5 CPU=2
+```
+
+It saves controlled Memoman paths, Memoman-only split/free-list/pool edge fixtures, matched
+Memoman-versus-Conte TLSF API paths for malloc success/failure, free with zero/one/two neighbors,
+alignment, and realloc shrink/grow/move/failure, optional matched Memoman-versus-rlsf controls,
+and separately instrumented Memoman churn under `build/tlsf-path-bench/`. `CPU=N` optionally pins those focused
+runs with `taskset`. The rlsf control is not Conte TLSF, and profiled churn data must not be merged
+with unprofiled timing output. Conte TLSF is also compared in the bounded scene-stream workload,
+which writes `build/scene-stream/latest.jsonl`. `RUNS=5` repeats that workload five times by default.
+If Cargo is unavailable, the rlsf subrun is marked skipped while the other layers still complete.
+Focused timing and profile records are versioned JSONL (`memoman-paths.jsonl`,
+`memoman-path-edges.jsonl`, `memoman-vs-conte-paths.jsonl`, and `memoman-churn-profile.jsonl`);
+build details and source hashes are in `metadata.txt`. Load the JSONL files together using the
+dashboard's multi-file local benchmark picker. Run just the path suite with `make tlsf-path-bench`
+(or pass `CPU=2` to pin it).
 
 The source gives these bounds on work for a fixed build, independent of the number of pools or
 live blocks:
@@ -201,6 +228,22 @@ live blocks:
 | `mm_free` | Inspect both physical neighbors, remove and merge at most two free blocks, and insert one block. |
 | `mm_realloc` in place | Inspect the next block, absorb it if needed, and split at most once. A new remainder can merge with its next neighbor once before insertion. |
 | Moving `mm_realloc` | Allocate and free with the bounds above, plus a copy of up to the smaller of the old usable size and new request. |
+
+To build only the matched 256 B cases with rlsf, run `make wcet-compare` with Cargo
+available, then `taskset -c 2 ./build/wcet/compare` (choose an available CPU). Or use
+`make tlsf-path-bench` to run it and save the output with the other focused results.
+Both allocators get the same total memory budget. The harness checks returned
+addresses, reuse of the original holes, and guard contents outside the timed
+region. A second table compares free with zero, left, right, and two free
+neighbors. Its refill checks the merged size and starting address while
+checking the surviving neighbors. A memoman-only table isolates bin-head
+removal when the bin stays populated, empties, or also empties its tier.
+The reported p99 describes batch averages.
+
+To see how churn changes the allocator's work, run `make churn-profile`. It reports
+JSON lines for 16 B and 32 B requests, with selected size classes, padding, splits,
+and coalesces. Build with `make build/churn-profile`, then run
+`./build/churn-profile churn > build/churn-profile.jsonl` to save the report.
 
 ### Results dashboard
 

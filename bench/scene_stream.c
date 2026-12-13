@@ -25,6 +25,13 @@ typedef enum { BACKEND_MEMOMAN, BACKEND_TLSF } backend_kind_t;
 typedef enum { DOMAIN_MAIN, DOMAIN_SCENE } domain_t;
 typedef struct { void *ptr; size_t size, align, block_bytes; int live; } allocation_t;
 typedef struct { size_t size; unsigned char *data; } asset_t;
+typedef struct { size_t free_blocks, used_blocks, free_bytes, largest_free; } shape_t;
+typedef struct {
+  unsigned scene;
+  const char *phase;
+  size_t live_requested_bytes, live_block_bytes;
+  shape_t shape;
+} phase_snapshot_t;
 typedef struct {
   uint64_t frame_p50_ns, frame_p95_ns, frame_p99_ns, frame_p999_ns, frame_max_ns;
   uint64_t alloc_p50_ns, alloc_p95_ns, alloc_p99_ns, alloc_p999_ns, alloc_max_ns;
@@ -34,8 +41,9 @@ typedef struct {
   uint64_t alloc_calls, realloc_calls, free_calls, failures, scene_count;
   uint64_t fingerprint;
   double worst_free_shape;
+  phase_snapshot_t phase_snapshots[SCENE_COUNT * 4u];
+  size_t phase_snapshot_count;
 } metrics_t;
-typedef struct { size_t free_blocks, used_blocks, free_bytes, largest_free; } shape_t;
 typedef struct { size_t current_requested, peak_requested, current_blocks, peak_blocks; } live_t;
 
 static unsigned char main_arena[MAIN_ARENA_BYTES] __attribute__((aligned(64)));
@@ -150,6 +158,14 @@ static void scene_shape(shape_t *s) {
   if (active_kind==BACKEND_MEMOMAN) mm_walk_pool(active_mm_scene_pool,walk_block,s);
   else tlsf_walk_pool(active_tlsf_scene_pool,walk_block,s);
 }
+static void record_phase_snapshot(unsigned scene,const char *phase) {
+  if (active_metrics.phase_snapshot_count >= sizeof(active_metrics.phase_snapshots)/sizeof(active_metrics.phase_snapshots[0])) return;
+  phase_snapshot_t *snap=&active_metrics.phase_snapshots[active_metrics.phase_snapshot_count++];
+  snap->scene=scene; snap->phase=phase;
+  snap->live_requested_bytes=live_usage[0].current_requested+live_usage[1].current_requested;
+  snap->live_block_bytes=live_usage[0].current_blocks+live_usage[1].current_blocks;
+  scene_shape(&snap->shape);
+}
 static int scene_pool_add(void) {
   if (active_kind==BACKEND_MEMOMAN) {
     active_mm_scene_pool=mm_add_pool(active_mm_scene,scene_arena,sizeof(scene_arena));
@@ -237,6 +253,7 @@ static int run_scene(unsigned scene,asset_t *assets,allocation_t *objects,uint32
     e->ptr=p; e->size=next; e->block_bytes=block_bytes(p);
   }
   load_samples[scene]=now_ns()-load_start;
+  record_phase_snapshot(scene,"scene_loaded");
   shape_t shape; scene_shape(&shape);
   double ratio=shape.free_bytes?(double)shape.largest_free/(double)shape.free_bytes:1.0;
   if (ratio<active_metrics.worst_free_shape || active_metrics.scene_count==0) active_metrics.worst_free_shape=ratio;
@@ -254,6 +271,7 @@ static int run_scene(unsigned scene,asset_t *assets,allocation_t *objects,uint32
       scene_shape(&shape);
       ratio=shape.free_bytes?(double)shape.largest_free/(double)shape.free_bytes:1.0;
       if (ratio<active_metrics.worst_free_shape) active_metrics.worst_free_shape=ratio;
+      record_phase_snapshot(scene,"mid_churn");
     }
     if (frame==80u) for (size_t i=1;i<OBJECT_COUNT;i+=5u) if (objects[i].live) {
       allocation_t *e=&objects[i]; size_t old_size=e->size,next=old_size+64u+(random_next(rng)%256u);
@@ -263,6 +281,7 @@ static int run_scene(unsigned scene,asset_t *assets,allocation_t *objects,uint32
       fill_data((unsigned char*)p+old_size,next-old_size,random_next(rng));
       e->ptr=p; e->size=next; e->block_bytes=block_bytes(p);
     }
+    if (frame==80u) record_phase_snapshot(scene,"late_churn");
     if (!run_frame(frame,scene,objects)) return 0;
   }
   (void)live_count;
@@ -270,6 +289,7 @@ static int run_scene(unsigned scene,asset_t *assets,allocation_t *objects,uint32
   for (size_t i=0;i<ASSET_COUNT;i++) hash_bytes(&active_metrics.fingerprint,assets[i].data,assets[i].size);
   for (size_t i=0;i<OBJECT_COUNT;i++) if (objects[i].live)
     hash_bytes(&active_metrics.fingerprint,objects[i].ptr,objects[i].size);
+  record_phase_snapshot(scene,"pre_unload");
   uint64_t unload_start=now_ns();
   for (size_t i=0;i<OBJECT_COUNT;i++) if (objects[i].live) {
     backend_free(DOMAIN_SCENE,objects[i].ptr,objects[i].size,objects[i].block_bytes); objects[i].live=0;
@@ -328,11 +348,19 @@ static void print_metrics(const metrics_t *m) {
   printf("{\"frame_p50_ns\":%" PRIu64 ",\"frame_p95_ns\":%" PRIu64 ",\"frame_p99_ns\":%" PRIu64 ",\"frame_p999_ns\":%" PRIu64 ",\"frame_max_ns\":%" PRIu64
     ",\"alloc_p50_ns\":%" PRIu64 ",\"alloc_p95_ns\":%" PRIu64 ",\"alloc_p99_ns\":%" PRIu64 ",\"alloc_p999_ns\":%" PRIu64 ",\"alloc_max_ns\":%" PRIu64
     ",\"scene_load_p50_ns\":%" PRIu64 ",\"scene_load_max_ns\":%" PRIu64 ",\"scene_unload_p50_ns\":%" PRIu64 ",\"scene_unload_max_ns\":%" PRIu64 ",\"pool_cycle_p50_ns\":%" PRIu64 ",\"pool_cycle_max_ns\":%" PRIu64
-    ",\"peak_live_requested_bytes\":%zu,\"peak_used_block_bytes\":%zu,\"alloc_calls\":%" PRIu64 ",\"realloc_calls\":%" PRIu64 ",\"free_calls\":%" PRIu64 ",\"failures\":%" PRIu64 ",\"scenes\":%" PRIu64 ",\"worst_free_shape\":%.6f,\"fingerprint\":\"%" PRIx64 "\"}",
+    ",\"peak_live_requested_bytes\":%zu,\"peak_used_block_bytes\":%zu,\"alloc_calls\":%" PRIu64 ",\"realloc_calls\":%" PRIu64 ",\"free_calls\":%" PRIu64 ",\"failures\":%" PRIu64 ",\"scenes\":%" PRIu64 ",\"worst_free_shape\":%.6f,\"fingerprint\":\"%" PRIx64 "\"",
     m->frame_p50_ns,m->frame_p95_ns,m->frame_p99_ns,m->frame_p999_ns,m->frame_max_ns,
     m->alloc_p50_ns,m->alloc_p95_ns,m->alloc_p99_ns,m->alloc_p999_ns,m->alloc_max_ns,
     m->scene_load_p50_ns,m->scene_load_max_ns,m->scene_unload_p50_ns,m->scene_unload_max_ns,m->pool_cycle_p50_ns,m->pool_cycle_max_ns,
     m->peak_live_requested_bytes,m->peak_used_block_bytes,m->alloc_calls,m->realloc_calls,m->free_calls,m->failures,m->scene_count,m->worst_free_shape,m->fingerprint);
+  printf(",\"phase_snapshots\":[");
+  for (size_t i=0;i<m->phase_snapshot_count;i++) {
+    const phase_snapshot_t *s=&m->phase_snapshots[i];
+    if (i) putchar(',');
+    printf("{\"scene\":%u,\"phase\":\"%s\",\"live_requested_bytes\":%zu,\"live_block_bytes\":%zu,\"free_blocks\":%zu,\"used_blocks\":%zu,\"free_bytes\":%zu,\"largest_free_bytes\":%zu}",
+      s->scene,s->phase,s->live_requested_bytes,s->live_block_bytes,s->shape.free_blocks,s->shape.used_blocks,s->shape.free_bytes,s->shape.largest_free);
+  }
+  printf("]}");
 }
 int main(int argc,char **argv) {
   metrics_t memoman,tlsf;

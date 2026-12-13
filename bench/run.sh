@@ -17,8 +17,14 @@
 #
 # Env:
 #   CPU=N        CPU to pin the timing run to (default 2; empty = no pinning)
+#   SIZE_ONLY=1  build linked code size probes without timing runs
+#   BENCH_OPT=   C optimization flags (default -O2)
 #   BATCHES=N    timed batches per size range (default 2000)
+#   REPEATS=N    independent process repetitions with rotated allocator order (default 7)
 #   OUT=dir      output directory, relative to the caller (default docs/bench)
+#   RAW_DIR=dir  retained per-process JSON (default build/bench-runs/<RUN_ID>)
+#   SAMPLE_LIMIT=N chart JSON samples retained per range after aggregation (default 2000; 0 removes arrays)
+#   BUILD_DIR=dir isolated compiler-output directory (default bench/build)
 #   MEMOMAN_CFLAGS=...  memoman's layout (src/memoman.c). Default: max block 2^17 and 16 classes per tier,
 #                matching rlsf's Tlsf<u16, u16, 12, 16> here; MEMOMAN_CFLAGS= (empty) is the default layout
 set -euo pipefail
@@ -32,15 +38,20 @@ cd "$(dirname "$0")"
 ROOT=..
 CPU=${CPU-2}
 BATCHES=${BATCHES:-2000}
+REPEATS=${REPEATS:-7}
 OUT=${OUT:-$(cd "$ROOT" && pwd)/docs/bench}
 CC=${CC:-gcc}
-B=build
+B=${BUILD_DIR:-build}
+RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}
+if ! [[ "$REPEATS" =~ ^[1-9][0-9]*$ ]]; then echo "REPEATS must be a positive integer" >&2; exit 2; fi
+SAMPLE_LIMIT=${SAMPLE_LIMIT:-2000}
+if ! [[ "$SAMPLE_LIMIT" =~ ^[0-9]+$ ]]; then echo "SAMPLE_LIMIT must be zero or a positive integer" >&2; exit 2; fi
+RAW_DIR=${RAW_DIR:-$(cd "$ROOT" && pwd)/build/bench-runs/$RUN_ID}
 TP=third_party
-CFLAGS="-O2 -DNDEBUG -fno-plt -ffunction-sections -fdata-sections"
+CFLAGS="${BENCH_OPT:--O2} -DNDEBUG -fno-plt -ffunction-sections -fdata-sections"
 
 ./fetch.sh
-rm -rf "$B"
-mkdir -p "$B" "$OUT"
+mkdir -p "$B" "$OUT" "$RAW_DIR"
 
 memoman_version=$(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo unknown)
 
@@ -85,13 +96,13 @@ for name in memoman tlsf o1heap umm dlmalloc glibc; do build "$name"; done
 if ! command -v cargo >/dev/null && [ -x "$HOME/.cargo/bin/cargo" ]; then PATH=$HOME/.cargo/bin:$PATH; fi
 if command -v cargo >/dev/null; then
   echo "building rlsf (cargo)"
-  if cargo build -q --release --manifest-path rlsf_ffi/Cargo.toml --target-dir "$B/cargo"; then
+  if cargo build -q --release --locked --manifest-path rlsf_ffi/Cargo.toml --target-dir "$B/cargo"; then
     FLAGS[rlsf]=""
     SRCS[rlsf]="adapters/rlsf.c"
     build rlsf
     RLSF_LIB=$B/cargo/release/librlsf_ffi.a
     OBJS[rlsf]="${OBJS[rlsf]} $RLSF_LIB"
-    if cargo build -q --release --manifest-path rlsf_ffi/Cargo.toml --target-dir "$B/cargo" --target wasm32-wasip1; then
+    if cargo build -q --release --locked --manifest-path rlsf_ffi/Cargo.toml --target-dir "$B/cargo" --target wasm32-wasip1; then
       RLSF_WASM=$B/cargo/wasm32-wasip1/release/librlsf_ffi.a
     else
       echo "warning: rlsf not built for wasm32 (rustup target add wasm32-wasip1), left out of its size chart" >&2
@@ -104,19 +115,35 @@ else
 fi
 
 # Timing run.
-all_objs=()
-for name in "${!OBJS[@]}"; do
-  # shellcheck disable=SC2206
-  all_objs+=(${OBJS[$name]})
-done
-$CC $CFLAGS -std=c11 -I. -c stress.c -o "$B/stress.o"
-$CC -o "$B/stress" "$B/stress.o" "${all_objs[@]}" -lpthread -ldl
-runner=()
-if [ -n "$CPU" ] && command -v taskset >/dev/null; then runner=(taskset -c "$CPU"); fi
-for mode in mixed natural align capacity tail; do
-  echo "running stress benchmark: $mode"
-  "${runner[@]}" "$B/stress" "$mode" "$BATCHES" >"$OUT/stress_$mode.json"
-done
+if [ "${SIZE_ONLY:-0}" != 1 ]; then
+  all_objs=()
+  for name in "${!OBJS[@]}"; do
+    # shellcheck disable=SC2206
+    all_objs+=(${OBJS[$name]})
+  done
+  $CC $CFLAGS -std=c11 -I. -c stress.c -o "$B/stress.o"
+  $CC -o "$B/stress" "$B/stress.o" "${all_objs[@]}" -lpthread -ldl
+  runner=()
+  if [ -n "$CPU" ] && command -v taskset >/dev/null; then runner=(taskset -c "$CPU"); fi
+  for mode in mixed natural align capacity tail; do
+    for ((rep=0; rep<REPEATS; rep++)); do
+      echo "running stress benchmark: $mode (run $((rep + 1))/$REPEATS, order offset $rep)"
+      mkdir -p "$RAW_DIR/run-$((rep + 1))"
+      "${runner[@]}" env BENCH_ORDER_OFFSET="$rep" "$B/stress" "$mode" "$BATCHES" \
+        >"$RAW_DIR/run-$((rep + 1))/stress_$mode.json"
+    done
+  done
+fi
+
+if [ "${SIZE_ONLY:-0}" = 1 ]; then
+  {
+    printf 'commit=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
+    printf 'c_flags=%s\nmemoman_flags=%s\n' "$CFLAGS" "$MEMOMAN_CFLAGS"
+    printf 'rust_opt_level=%s\n' "${CARGO_PROFILE_RELEASE_OPT_LEVEL:-3}"
+    if command -v rustc >/dev/null; then rustc --version; fi
+    sha256sum "$ROOT/src/memoman.c" size_probe.c rlsf_ffi/Cargo.lock
+  } >"$OUT/metadata.txt"
+fi
 
 # Code size: the probe linked with one allocator, minus the probe linked with none (BENCH_NULL).
 # codesize <out.json> <arch> <section> <rlsf staticlib or ""> <compiler command...>
@@ -165,5 +192,8 @@ else
   echo "warning: wasm tools unavailable, wasm32 code size skipped" >&2
 fi
 
-python3 plot.py "$OUT"
+if [ "${SIZE_ONLY:-0}" != 1 ]; then
+  python3 aggregate.py "$RAW_DIR" "$OUT" "$REPEATS" "$SAMPLE_LIMIT"
+  python3 plot.py "$OUT"
+fi
 echo "results in $OUT"
