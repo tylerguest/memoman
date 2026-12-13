@@ -163,6 +163,10 @@
       <h3>Tail latency by request size and alignment</h3><table class="status" id="diagnostic_tail"></table>
       <h3>Native linked code attribution</h3><table class="status" id="diagnostic_footprint"></table>
       <h3>Capacity probes</h3><p>Counts before failure for uniform fills; otherwise largest successful request from the listed sweep. Fragmentation patterns were run for Memoman, rlsf, and Conte TLSF; O1Heap’s fixed block-size behavior was excluded.</p><table class="status" id="diagnostic_capacity"></table>
+      <h3>32-byte base-alignment trial</h3><p><code>MEMOMAN_ALIGN=32</code> removes the padded path for 32-byte requests. It lowered the paired 32-byte and mixed costs, with a small natural-alignment change; the tables include capacity and linked-code tradeoffs.</p>
+      <table class="status" id="diagnostic_layout"></table>
+      <h4>Capacity</h4><table class="status" id="diagnostic_layout_capacity"></table>
+      <h4>Linked code size (bytes)</h4><table class="status" id="diagnostic_layout_footprint"></table>
     </details>
     <details class="card scroll"><summary>Controlled alignment and rlsf fixtures</summary><table class="status" id="experiment_alignment"></table><pre id="experiment_rlsf"></pre></details>
 
@@ -828,6 +832,12 @@ function renderExperimentSnapshot(data) {
     diag.footprint.map((r) => [r.profile, r.group, r.memoman, r.rlsf, r.memoman - r.rlsf]));
   table("diagnostic_capacity", ["Probe", "Memoman", "rlsf", "Conte TLSF", "O1Heap"],
     diag.capacity.map((r) => [r.probe, r.memoman, r.rlsf, r.conte_tlsf, r.o1heap]));
+  table("diagnostic_layout", ["Metric", "Default", "MEMOMAN_ALIGN=32", "Candidate wins"],
+    diag.layout_ab.metrics.map((r) => [r.metric, r.base, r.candidate, `${r.wins}/${r.pairs}`]));
+  table("diagnostic_layout_capacity", ["Probe", "Default", "MEMOMAN_ALIGN=32", "rlsf"],
+    diag.layout_ab.capacity.map((r) => [r.probe, r.default, r.align32, r.rlsf]));
+  table("diagnostic_layout_footprint", ["Build", "Architecture", "Default", "MEMOMAN_ALIGN=32", "rlsf"],
+    diag.layout_ab.footprint.map((r) => [r.profile, r.architecture, r.default, r.candidate, r.rlsf]));
   document.getElementById("experiment_rlsf").textContent = data.rlsf_paths;
   const configs = Object.entries(data.footprint).flatMap(([profile, arches]) =>
     Object.entries(arches).map(([arch, rows]) => ({label:`${arch} · ${profile}`, rows})));

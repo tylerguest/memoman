@@ -358,9 +358,30 @@ tail-diagnostics:
 	  OUT="$$raw" RAW_DIR="$$raw" BUILD_DIR="$(CURDIR)/build/tail-diagnostics/bin" bench/run.sh && \
 	  python3 bench/report_tail_groups.py "$$raw" > "$$raw/summary.txt" && cat "$$raw/summary.txt"
 
-.PHONY: capacity-diagnostics footprint-attribution
+.PHONY: capacity-diagnostics capacity-diagnostics-align32 footprint-attribution
 capacity-diagnostics:
 	bash bench/run_capacity_diagnostics.sh
 
+capacity-diagnostics-align32:
+	MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
+	  OUT="$(CURDIR)/build/capacity-diagnostics-align32" bash bench/run_capacity_diagnostics.sh
+
 footprint-attribution: footprint-compare
 	python3 bench/footprint_attribution.py
+
+.PHONY: align32-layout-ab align32-layout-footprint
+align32-layout-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/align32-layout-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
+	  BENCH_EQUAL_TOTAL_BUDGET=1 BENCH_AB_EXTRA_MODES="natural tail" \
+	  bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),8)"
+
+align32-layout-footprint:
+	@MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
+	  SIZE_ONLY=1 OUT="$(CURDIR)/build/align32-layout-ab/footprint-speed" \
+	  BUILD_DIR="$(CURDIR)/build/align32-layout-ab/build-speed" bench/run.sh
+	@MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
+	  SIZE_ONLY=1 BENCH_OPT="-Oz -flto" CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
+	  OUT="$(CURDIR)/build/align32-layout-ab/footprint-size" \
+	  BUILD_DIR="$(CURDIR)/build/align32-layout-ab/build-size" bench/run.sh

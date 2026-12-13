@@ -147,9 +147,34 @@ Three focused probes now supplement the broad stress and scene-stream workloads:
 
 The dashboard's published experiment snapshot contains the summarized results.
 Raw process records and capacity JSONL remain under `build/` for local analysis.
-The immediate allocator experiment should isolate the 32-byte allocation
-path, retain the same placement fingerprint, and rerun natural/mixed churn to
-check for regressions before changing the default.
+### 32-byte base-alignment experiment
+
+The 32-byte allocation path in a 16-byte base build adds 16 bytes of worst-case
+search room, rounds the returned pointer, and stores a tagged back-pointer.
+`MEMOMAN_ALIGN=32` makes the same request use the ordinary allocation path.
+An eight-run paired experiment on CPU 2 measured:
+
+| Metric | 16-byte default | 32-byte build | Candidate wins |
+| --- | ---: | ---: | ---: |
+| Fixed 32-byte pair cost (TSC ticks) | 101.42 | 76.21 | 8/8 |
+| Mixed alignment pair cost | 96.55 | 76.39 | 8/8 |
+| Natural alignment pair cost | 78.64 | 76.50 | 6/8 |
+| Allocation p99 (TSC ticks) | 195 | 156 | 6/8 |
+| Allocation p99.9 (TSC ticks) | 234 | 195 | 5/8 |
+
+The layout change is promising, but has a capacity tradeoff. In the 70 KiB
+fill probe it reduced the 256-byte fill from 258 to 244 blocks and clustered
+release's largest successful swept allocation from 45,056 to 40,960 bytes.
+It still matched or exceeded rlsf on the sampled fill sizes and exceeded its
+largest swept request after alternating or full release. Linked text changed
+from 1,715 to 1,699 bytes (speed build), 1,301 to 1,292 bytes (size build) on
+x86-64; wasm32 was effectively flat at 1,554 to 1,551 and 1,459 to 1,463.
+
+Repeat the comparison with `make align32-layout-ab RUNS=8 CPU=2`,
+`make capacity-diagnostics-align32`, and `make align32-layout-footprint`.
+Keep this as a compile-time layout option for now. Before changing the default,
+check application traces with many 16-byte-aligned small objects and verify
+placement fingerprints and the full correctness suite under both layouts.
 
 Examples:
 
