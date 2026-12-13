@@ -428,6 +428,41 @@ function render(branch) {
   lineChart("ds_lat", ["malloc", "realloc", "free", "memalign64"].map((op) => ({ label: op, value: p99("doc_store", op) })));
 
   const ray = (r) => ex(r, "raylib_images");
+  const stream = (r) => ex(r, "scene_stream");
+  const streamMetric = (backend,key,divisor=1) => (r) => {
+    const workload=stream(r),value=get(workload,`${backend}.${key}`);
+    return !workload||!workload.all_ok||value==null?null:value/divisor;
+  };
+  lineChart("scene_stream_frames",["p50","p95","p99"].flatMap((p,i)=>[
+    {label:`Memoman ${p}`,value:streamMetric("memoman",`frame_${p}_ns`,1e3),color:i},
+    {label:`TLSF ${p}`,value:streamMetric("tlsf",`frame_${p}_ns`,1e3),color:i,dash:true},
+  ]),{zero:false});
+  lineChart("scene_stream_transitions",[
+    {label:"Memoman scene load",value:streamMetric("memoman","scene_load_p50_ns",1e3)},
+    {label:"TLSF scene load",value:streamMetric("tlsf","scene_load_p50_ns",1e3)},
+    {label:"Memoman scene unload",value:streamMetric("memoman","scene_unload_p50_ns",1e3)},
+    {label:"TLSF scene unload",value:streamMetric("tlsf","scene_unload_p50_ns",1e3)},
+    {label:"Memoman pool add/remove",value:streamMetric("memoman","pool_cycle_p50_ns",1e3)},
+    {label:"TLSF pool add/remove",value:streamMetric("tlsf","pool_cycle_p50_ns",1e3)},
+  ],{zero:false});
+  lineChart("scene_stream_memory",[
+    {label:"Memoman requested",value:streamMetric("memoman","peak_live_requested_bytes",1024)},
+    {label:"Memoman used blocks",value:streamMetric("memoman","peak_used_block_bytes",1024)},
+    {label:"TLSF requested",value:streamMetric("tlsf","peak_live_requested_bytes",1024)},
+    {label:"TLSF used blocks",value:streamMetric("tlsf","peak_used_block_bytes",1024)},
+  ]);
+  lineChart("scene_stream_shape",[
+    {label:"Memoman",value:streamMetric("memoman","worst_free_shape")},
+    {label:"TLSF",value:streamMetric("tlsf","worst_free_shape")},
+  ],{max:1,zero:false});
+  const latestStream=stream(runs[runs.length-1]);
+  if (latestStream) {
+    document.getElementById("scene_stream_summary").textContent=
+      `${latestStream.scenes} scenes × ${latestStream.frames_per_scene} frames, ${Number(latestStream.arena_bytes).toLocaleString()} B total budget `+
+      `(${Number(latestStream.main_arena_bytes).toLocaleString()} B persistent + ${Number(latestStream.scene_pool_bytes).toLocaleString()} B scene pool; `+
+      `${Number(latestStream.control_reserved_bytes).toLocaleString()} B reserved for controls). `+
+      `TLSF ${String(latestStream.tlsf_commit||"unknown").slice(0,12)}; deterministic results ${latestStream.all_ok?"passed":"FAILED"}.`;
+  }
   const rayMetric = (backend, key, divisor = 1) => (r) => {
     const workload = ray(r);
     if (!workload || !workload.all_ok) return null;
