@@ -81,7 +81,7 @@
       <h1>Memoman results</h1>
       <p class="sub">Allocator correctness, footprint, and performance by branch.</p>
     </div>
-    <div style="display:flex;gap:12px;align-items:center"><label>Load local benchmark <input id="local-run" type="file" accept=".jsonl,.json,application/json,text/plain"></label><label>Branch <select id="branch"></select></label></div>
+    <div style="display:flex;gap:12px;align-items:center"><label>Load local benchmark files <input id="local-run" type="file" accept=".jsonl,.json,application/json,text/plain" multiple></label><label>Branch <select id="branch"></select></label></div>
   </header>
   <div class="chips" id="chips"></div>
   <details class="card" id="changes" hidden><summary></summary><table class="status" id="changes_table"></table></details>
@@ -93,6 +93,8 @@
       <a href="#comparison">rlsf comparison</a>
       <a href="#speed">Speed</a>
       <a href="#latency">Latency</a>
+      <a href="#experiments">Allocator experiments</a>
+      <a href="#tlsf-paths">TLSF path probes</a>
       <a href="#scene-stream">Scene streaming</a>
       <a href="#raylib">Raylib integration</a>
       <a href="#room-stream">Raylib room streaming</a>
@@ -146,6 +148,29 @@
       <div class="card"><h3>doc_store p99</h3><p>record store, realloc-grown fields, 64-byte aligned buffers</p><div class="chart"><canvas id="ds_lat"></canvas></div></div>
     </div>
 
+    <h2 id="experiments">Allocator experiments</h2>
+    <p class="sub" id="experiment_status">Loading the published local benchmark snapshot…</p>
+    <div class="grid pair">
+      <div class="card"><h3>Linked code size (bytes)</h3><div class="chart"><canvas id="experiment_footprint"></canvas></div></div>
+      <div class="card scroll"><h3>Latest paired allocator comparison</h3><p>Median across runs, in TSC ticks. O1Heap does not guarantee 32-byte alignment.</p><table class="status" id="experiment_comparison"></table></div>
+      <div class="card scroll"><h3>Capacity with equal total budgets</h3><p>Percentage of the 70 KiB budget handed out before the first failure.</p><table class="status" id="experiment_capacity"></table></div>
+      <div class="card scroll"><h3>Alignment and block selection</h3><p>16-byte and 32-byte candidates evaluated on the same heap states.</p><table class="status" id="experiment_choices"></table></div>
+    </div>
+    <details class="card scroll"><summary>Paired optimization results</summary><p>Baseline and candidate medians in TSC ticks. Wins count pairs where the candidate was faster.</p><table class="status" id="experiment_ab"></table></details>
+    <details class="card scroll"><summary>Allocation tail by path</summary><p>Replay timings include timer overhead. Counts at and above p99 are reported separately.</p><table class="status" id="experiment_tail"></table></details>
+    <details class="card scroll"><summary>Controlled alignment and rlsf fixtures</summary><table class="status" id="experiment_alignment"></table><pre id="experiment_rlsf"></pre></details>
+
+    <h2 id="tlsf-paths">TLSF path probes</h2>
+    <p class="sub" id="tlsf_path_summary">Load <code>build/tlsf-path-bench/memoman-paths.jsonl</code> to inspect controlled Memoman allocator paths. Samples include timer overhead.</p>
+    <div class="grid pair">
+      <div class="card"><h3>Focused operation latency (ns/call)</h3><p>p50 and p99 across controlled fixture samples; batch cases are divided by calls per batch.</p><div class="chart"><canvas id="tlsf_path_latency"></canvas></div></div>
+      <div class="card scroll"><h3>Fixture results</h3><table class="status" id="tlsf_path_table"></table></div>
+    </div>
+    <div class="grid pair">
+      <div class="card"><h3>Instrumented churn path counts</h3><p>Allocation decisions from a separate Memoman-only profiled build. These counts are diagnostic and its timings are not comparable to the uninstrumented charts.</p><div class="chart"><canvas id="tlsf_profile_counts"></canvas></div></div>
+      <div class="card scroll"><h3>Churn profile details</h3><table class="status" id="tlsf_profile_table"></table></div>
+    </div>
+
     <h2 id="scene-stream">Bounded scene streaming</h2>
     <p class="sub" id="scene_stream_summary">A deterministic game-style workload keeps CPU-side assets alive while loading and releasing separately pooled scenes. Memoman and Conte TLSF use the same fixed budget.</p>
     <div class="grid pair">
@@ -153,6 +178,7 @@
       <div class="card"><h3>Scene transitions (µs)</h3><p>Scene object load/unload and attach/detach of the scene pool.</p><div class="chart"><canvas id="scene_stream_transitions"></canvas></div></div>
       <div class="card"><h3>Peak live memory (KiB)</h3><p>Requested bytes versus allocator block bytes, excluding the reserved control buffers.</p><div class="chart"><canvas id="scene_stream_memory"></canvas></div></div>
       <div class="card"><h3>Free space shape</h3><p>Smallest observed largest-free-block / total-free-bytes ratio after churn; 1.0 means one free block.</p><div class="chart"><canvas id="scene_stream_shape"></canvas></div></div>
+      <div class="card"><h3>Free space across scene phases</h3><p>Mean largest free block / total free bytes at load, mid-churn, late-churn, and before unload, across all scenes.</p><div class="chart"><canvas id="scene_stream_phases"></canvas></div></div>
     </div>
     <h2 id="raylib">Raylib image allocator workload</h2>
     <p class="sub" id="raylib_summary">A pinned Raylib image-decoding workload compares its default allocator with Memoman on the same asset lifecycle. It runs without a window or GPU context.</p>
@@ -190,6 +216,8 @@
       <div class="card"><h3>Transition p50 (ms)</h3><p>Load the incoming room while the prior room remains resident, then release the prior resources.</p><div class="chart"><canvas id="raylib_room_stream_transition"></canvas></div></div>
       <div class="card"><h3>Peak retained CPU memory (MiB)</h3><p>Requested bytes and allocator-reported usage/capacity. Pool allocators share the reported arena size; libc is unbounded.</p><div class="chart"><canvas id="raylib_room_stream_memory"></canvas></div></div>
       <div class="card"><h3>Allocator call tails (µs)</h3><p>p50, p95, and p99 for game-owned allocation/free calls; image decoder scratch uses libc in both modes.</p><div class="chart"><canvas id="raylib_room_stream_allocator"></canvas></div></div>
+      <div class="card"><h3>Trace replay allocations (µs)</h3><p>Captured game allocation sizes and lifetimes replayed in memory; excludes room loading, file I/O, and image decoding.</p><div class="chart"><canvas id="raylib_room_trace_alloc"></canvas></div></div>
+      <div class="card"><h3>Trace replay frees (µs)</h3><p>Per-free latency from the same captured route, replayed repeatedly per backend.</p><div class="chart"><canvas id="raylib_room_trace_free"></canvas></div></div>
     </div>
     <section aria-labelledby="measured-performance">
       <h2 id="measured-performance">Measured performance</h2>
@@ -238,7 +266,11 @@ const ex = (run, name) => run.examples.find((e) => e.example === name) || null;
 const get = (obj, path) => path.split(".").reduce((o, k) => (o == null ? null : o[k]), obj);
 const toNs = (e, ticks) => (e && ticks != null && e.ticks_per_ns ? ticks / e.ticks_per_ns : null);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const label = (r) => esc(String(r.run.commit || "").slice(0, 7));
+const label = (r) => {
+  const commit=String(r.run.commit||"").slice(0,7);
+  const scenario=r.examples.find((e)=>e.example==="raylib_room_stream")?.scenario;
+  return esc(scenario?`${commit} · ${scenario}`:commit);
+};
 
 function lineChart(id, series, opts = {}) {
   const el = document.getElementById(id);
@@ -274,6 +306,77 @@ function lineChart(id, series, opts = {}) {
         } },
       },
     },
+  }));
+}
+
+let experimentSnapshot;
+
+function renderTlsfPathResults() {
+  const pathRuns = runs.map((r) => ex(r, "tlsf_path")).filter(Boolean);
+  if (!pathRuns.length && experimentSnapshot?.paths?.length) pathRuns.push({cases: experimentSnapshot.paths});
+  const latest = pathRuns[pathRuns.length - 1];
+  const rows = pathRuns.flatMap((r) => r.cases || []);
+  const summary = document.getElementById("tlsf_path_summary");
+  const table = document.getElementById("tlsf_path_table");
+  const canvas = document.getElementById("tlsf_path_latency");
+  if (!latest) {
+    summary.textContent = "Load build/tlsf-path-bench/memoman-paths.jsonl to inspect controlled Memoman paths. Values include timer overhead.";
+    table.innerHTML = "<tr><td>Load a focused TLSF path JSONL result to show fixture measurements.</td></tr>";
+    charts.push(new Chart(canvas, {type:"bar",data:{labels:[],datasets:[]},options:{responsive:true,maintainAspectRatio:false,animation:false}}));
+    return;
+  }
+  const first = rows[0] || {};
+  summary.textContent = `${pathRuns.length} focused run group(s), ${rows.length} cases; ${first.rounds || 0} rounds × ${first.samples_per_round || 0} samples per record. ` +
+    `Timer pair p50/p99: ${first.timer_pair_p50_ns ?? "n/a"}/${first.timer_pair_p99_ns ?? "n/a"} ns. ` +
+    "Values include timer overhead; batch cases report the per-call average within each batch.";
+  table.innerHTML = "<tr><th>suite</th><th>backend</th><th>operation</th><th>state</th><th>p50 ns</th><th>p99 ns</th><th>max ns</th><th>calls / batch</th></tr>" +
+    rows.map((r) => `<tr><td>${esc(r.suite)}</td><td>${esc(r.backend)}</td><td>${esc(r.operation)}</td><td>${esc(r.fixture_state)}</td><td>${Number(r.p50_ns).toLocaleString()}</td>` +
+      `<td>${Number(r.p99_ns).toLocaleString()}</td><td>${Number(r.max_ns).toLocaleString()}</td><td>${Number(r.batch_size).toLocaleString()}</td></tr>`).join("");
+  charts.push(new Chart(canvas, {
+    type:"bar",
+    data:{
+      labels:rows.map((r)=>`${r.backend || "allocator"} · ${r.operation}`),
+      datasets:[
+        {label:"p50",data:rows.map((r)=>r.p50_ns),backgroundColor:COLORS[0]},
+        {label:"p99",data:rows.map((r)=>r.p99_ns),backgroundColor:COLORS[1]},
+      ],
+    },
+    options:{
+      indexAxis:"y",responsive:true,maintainAspectRatio:false,animation:false,
+      scales:{x:{beginAtZero:true,title:{display:true,text:"ns per call",color:css("--muted")},ticks:{color:css("--muted")},grid:{color:css("--line")}},
+        y:{ticks:{color:css("--muted")},grid:{color:css("--line")}}},
+      plugins:{legend:{labels:{color:css("--fg")}},tooltip:{callbacks:{afterLabel:(item)=>{
+        const row=rows[item.dataIndex];
+        return `batch=${row.batch_size}; includes timer overhead`;
+      }}}},
+    },
+  }));
+}
+
+function renderTlsfProfileResults() {
+  const profileRuns = runs.map((r) => ex(r, "tlsf_path_profile")).filter(Boolean);
+  const rows = profileRuns.length ? profileRuns.flatMap((r) => r.records || []) : experimentSnapshot?.churn || [];
+  const table = document.getElementById("tlsf_profile_table");
+  const canvas = document.getElementById("tlsf_profile_counts");
+  if (!rows.length) {
+    table.innerHTML = "<tr><td>Load memoman-churn-profile.jsonl with the other focused results.</td></tr>";
+    charts.push(new Chart(canvas, {type:"bar",data:{labels:[],datasets:[]},options:{responsive:true,maintainAspectRatio:false,animation:false}}));
+    return;
+  }
+  const labelFor = (r) => `${r.align} B · ${r.min}–${r.max} B`;
+  table.innerHTML = "<tr><th>range</th><th>attempts</th><th>failures</th><th>padded</th><th>padding B</th><th>splits</th><th>higher tier</th><th>coalesce 0/1/2</th></tr>" +
+    rows.map((r) => `<tr><td>${labelFor(r)}</td><td>${Number(r.attempts).toLocaleString()}</td><td>${Number(r.failures).toLocaleString()}</td>` +
+      `<td>${Number(r.padded).toLocaleString()}</td><td>${Number(r.padding_bytes).toLocaleString()}</td><td>${Number(r.splits).toLocaleString()}</td>` +
+      `<td>${Number(r.higher_tier).toLocaleString()}</td><td>${(r.coalesces || []).map((x)=>Number(x).toLocaleString()).join(" / ")}</td></tr>`).join("");
+  charts.push(new Chart(canvas, {
+    type:"bar",data:{labels:rows.map(labelFor),datasets:[
+      {label:"padded",data:rows.map((r)=>r.padded),backgroundColor:COLORS[0]},
+      {label:"splits",data:rows.map((r)=>r.splits),backgroundColor:COLORS[1]},
+      {label:"higher tier",data:rows.map((r)=>r.higher_tier),backgroundColor:COLORS[2]},
+      {label:"failures",data:rows.map((r)=>r.failures),backgroundColor:COLORS[3]},
+    ]},options:{indexAxis:"y",responsive:true,maintainAspectRatio:false,animation:false,
+      scales:{x:{beginAtZero:true,ticks:{color:css("--muted")},grid:{color:css("--line")}},y:{ticks:{color:css("--muted")},grid:{color:css("--line")}}},
+      plugins:{legend:{labels:{color:css("--fg")}}}},
   }));
 }
 
@@ -323,10 +426,10 @@ function renderChips() {
   document.getElementById("chips").innerHTML = [
     chip("Latest run", `<a href="${esc(r.run.run_url || "#")}">${label(r)}</a>`, ""),
     // `check` since make check ran in CI; older runs recorded the unit tests alone as `tests`.
-    chip(r.run.check ? "make check" : "unit tests", esc(r.run.check || r.run.tests || "n/a"),
-         (r.run.check || r.run.tests) === "success" ? "ok" : "bad"),
+    chip(r.run.check ? "make check" : r.run.tests ? "unit tests" : "CI", esc(r.run.check || r.run.tests || "not run"),
+         !r.run.check && !r.run.tests ? "" : (r.run.check || r.run.tests) === "success" ? "ok" : "bad"),
     chip("Integrity errors", errs, errs ? "bad" : "ok"),
-    chip("multi_heap", m && m.all_ok ? "all ok" : "failing", m && m.all_ok ? "ok" : "bad"),
+    chip("multi_heap", !m ? "n/a" : m.all_ok ? "all ok" : "failing", !m ? "" : m.all_ok ? "ok" : "bad"),
     chip("Stable metrics changed", r.run.changes ? r.run.changes.length : "n/a",
          r.run.changes && r.run.changes.length ? "warn" : ""),
     chip("Runs on branch", runs.length, ""),
@@ -340,6 +443,8 @@ function render(branch) {
   renderChips();
   renderChanges();
   renderStatus();
+  renderTlsfPathResults();
+  renderTlsfProfileResults();
 
   lineChart("errors", [{ label: "errors", value: errorsOf }]);
   lineChart("mh_ops", [1, 2, 4, 8].map((n) => ({
@@ -456,6 +561,20 @@ function render(branch) {
     {label:"TLSF",value:streamMetric("tlsf","worst_free_shape")},
   ],{max:1,zero:false});
   const latestStream=stream(runs[runs.length-1]);
+  const phaseStream=latestStream?.memoman?.phase_snapshots ? latestStream : experimentSnapshot?.scene;
+  const phaseCanvas=document.getElementById("scene_stream_phases");
+  if (phaseCanvas) {
+    const phaseNames=["scene_loaded","mid_churn","late_churn","pre_unload"];
+    const phaseLabels=["Loaded","Mid-churn","Late-churn","Before unload"];
+    const phaseMean=(backend,phase)=>{
+      const snapshots=phaseStream?.[backend]?.phase_snapshots?.filter((s)=>s.phase===phase && s.free_bytes>0) || [];
+      return snapshots.length?snapshots.reduce((sum,s)=>sum+s.largest_free_bytes/s.free_bytes,0)/snapshots.length:null;
+    };
+    charts.push(new Chart(phaseCanvas,{type:"line",data:{labels:phaseLabels,datasets:[
+      {label:"Memoman",data:phaseNames.map((p)=>phaseMean("memoman",p)),borderColor:COLORS[0],backgroundColor:COLORS[0],borderWidth:2,pointRadius:3,tension:0},
+      {label:"Conte TLSF",data:phaseNames.map((p)=>phaseMean("tlsf",p)),borderColor:COLORS[1],backgroundColor:COLORS[1],borderDash:[5,4],borderWidth:2,pointRadius:3,tension:0},
+    ]},options:{responsive:true,maintainAspectRatio:false,animation:false,scales:{x:{ticks:{color:css("--muted")},grid:{color:css("--line")}},y:{min:0,max:1,ticks:{color:css("--muted")},grid:{color:css("--line")}}},plugins:{legend:{labels:{color:css("--fg"),boxWidth:18,boxHeight:4,padding:14}}}}}));
+  }
   if (latestStream) {
     document.getElementById("scene_stream_summary").textContent=
       `${latestStream.scenes} scenes × ${latestStream.frames_per_scene} frames, ${Number(latestStream.arena_bytes).toLocaleString()} B total budget `+
@@ -605,6 +724,10 @@ function render(branch) {
     const data=w?.[backend];
     return !w||v==null||(!data?.route_completed&&key.includes("time_ns"))?null:v/divisor;
   };
+  const traceMetric=(backend,key,divisor=1)=>(r)=>{
+    const trace=roomStream(r)?.trace_replay,data=trace?.[backend],value=get(data,key);
+    return !trace?.all_ok||!data?.route_completed||value==null?null:value/divisor;
+  };
   lineChart("raylib_room_stream_load",[
     {label:"libc",value:roomMetric("baseline","load_time_ns.p50",1e6)},
     {label:"Memoman",value:roomMetric("memoman","load_time_ns.p50",1e6)},
@@ -631,18 +754,78 @@ function render(branch) {
     {label:`TLSF ${p}`,value:roomMetric("conte_tlsf",`allocator_call_ns.${p}`,1e3),color:i},
     {label:`O1Heap ${p}`,value:roomMetric("o1heap",`allocator_call_ns.${p}`,1e3),color:i,dash:true},
   ]),{zero:false});
+  lineChart("raylib_room_trace_alloc",["p50","p95","p99","max"].flatMap((p,i)=>[
+    {label:`libc ${p}`,value:traceMetric("baseline",`allocation_time_ns.${p}`,1e3),color:i},
+    {label:`Memoman ${p}`,value:traceMetric("memoman",`allocation_time_ns.${p}`,1e3),color:i,dash:true},
+    {label:`TLSF ${p}`,value:traceMetric("conte_tlsf",`allocation_time_ns.${p}`,1e3),color:i},
+    {label:`O1Heap ${p}`,value:traceMetric("o1heap",`allocation_time_ns.${p}`,1e3),color:i,dash:true},
+  ]),{zero:false});
+  lineChart("raylib_room_trace_free",["p50","p95","p99","max"].flatMap((p,i)=>[
+    {label:`libc ${p}`,value:traceMetric("baseline",`free_time_ns.${p}`,1e3),color:i},
+    {label:`Memoman ${p}`,value:traceMetric("memoman",`free_time_ns.${p}`,1e3),color:i,dash:true},
+    {label:`TLSF ${p}`,value:traceMetric("conte_tlsf",`free_time_ns.${p}`,1e3),color:i},
+    {label:`O1Heap ${p}`,value:traceMetric("o1heap",`free_time_ns.${p}`,1e3),color:i,dash:true},
+  ]),{zero:false});
   const latestRoomStream=roomStream(runs[runs.length-1]);
   if(latestRoomStream){
     const b=latestRoomStream.baseline||{},m=latestRoomStream.memoman||{},t=latestRoomStream.conte_tlsf||{},o=latestRoomStream.o1heap||{};
     document.getElementById("raylib_room_stream_summary").textContent=
-      `Raylib ${String(latestRoomStream.raylib_commit||"unknown").slice(0,12)}; ${latestRoomStream.paired_runs||1} paired run(s); `+
+      `${latestRoomStream.scenario||"room route"}; Raylib ${String(latestRoomStream.raylib_commit||"unknown").slice(0,12)}; `+
+      `${latestRoomStream.paired_runs||1} paired run(s); `+
       `${latestRoomStream.rooms_visited} room visits (${latestRoomStream.room_revisits} revisits), ${latestRoomStream.blocked_gate_checks} locked-gate check. `+
       `Peak requested libc/Memoman/TLSF/O1Heap `+
       `${[b,m,t,o].map(x=>((x.peak_live_requested_bytes||0)/1048576).toFixed(2)).join("/")} MiB. `+
       `Failures ${[b,m,t,o].map(x=>x.failures||0).join("/")}; O1Heap peak request `+
       `${((o.peak_request_size_bytes||0)/1048576).toFixed(2)} MiB, OOM count ${o.oom_count||0}. `+
-      `All backends completed and matched: ${latestRoomStream.all_ok?"yes":"no"}.`;
+      `Trace ${latestRoomStream.trace_replay?.trace_fingerprint||"n/a"}: ${latestRoomStream.trace_replay?.event_count||0} events × `+
+      `${latestRoomStream.trace_replay?.rounds||0} replays; `+
+      `timer pair overhead ${latestRoomStream.timer_pair_overhead_ns||0} ns; allocator replay `+
+      `${latestRoomStream.trace_replay?.all_ok?"passed":"failed"}; full route ${latestRoomStream.all_ok?"passed":"failed"}.`;
   }
+}
+
+function renderExperimentSnapshot(data) {
+  const table = (id, headers, rows) => {
+    const cells = (tag, values) => values.map((value) => `<${tag}>${esc(value ?? "—")}</${tag}>`).join("");
+    document.getElementById(id).innerHTML =
+      `<thead><tr>${cells("th", headers)}</tr></thead><tbody>` +
+      rows.map((row) => `<tr>${cells("td", row)}</tr>`).join("") + "</tbody>";
+  };
+  const names = {"memoman-new":"Memoman", rlsf:"rlsf", "Conte TLSF":"Conte TLSF", o1heap:"O1Heap"};
+  const comparison = Object.entries(data.comparators);
+  table("experiment_comparison", ["Metric", ...comparison.map(([name]) => names[name])], [
+    ["Mixed free + allocate", "mixed"], ["32 B free + allocate", "align"],
+    ["Allocation p99", "alloc_p99"], ["Allocation p99.9", "alloc_p999"],
+    ["Free p99", "free_p99"], ["Free p99.9", "free_p999"],
+  ].map(([label, key]) => [label, ...comparison.map(([name, metrics]) =>
+    name === "o1heap" && key === "align" ? "Unsupported" : metrics[key])]));
+  const cap = data.capacity.allocators;
+  table("experiment_capacity", ["Request range", ...cap.map((a) => a.name)],
+    cap[0].capacity.map((r, i) => [`${r.min}–${r.max} B`,
+      ...cap.map((a) => `${a.capacity[i].fill_pct}%`)]));
+  const replay = data.allocation_tail.find((r) => r.alignment_choices);
+  table("experiment_choices", ["Outcome", "Count", "Share"], Object.entries(replay?.alignment_choices || {})
+    .map(([key, count]) => [key.replaceAll("_", " "), count.toLocaleString(), `${(100 * count / replay.attempts).toFixed(1)}%`]));
+  const metricNames = {align:"Fixed 32 B", mixed:"Mixed", natural:"Natural", alloc:"Allocation p99", free:"Free p99"};
+  table("experiment_ab", ["Experiment", "Metric", "Baseline", "Candidate", "Wins"], data.experiments.flatMap((experiment) =>
+    Object.entries(experiment.metrics).map(([key, value]) => [experiment.label, metricNames[key],
+      value.base, value.candidate, `${value.wins}/${value.pairs}`])));
+  table("experiment_tail", ["Run", "Search", "Alignment", "Split", "Previous free neighbors", "Calls", "p50 ticks", "p95 ticks", "At p99", "Above p99"],
+    data.allocation_tail.flatMap((run) => run.alloc_paths.map((row) => [run.run_id, row.search, row.alignment,
+      row.split ? "Yes" : "No", row.preceding_free_neighbors, row.count, row.p50_ticks, row.p95_ticks, row.at_p99, row.above_p99])));
+  table("experiment_alignment", ["Search tier", "Alignment B", "p50 ns/call", "p95 ns/call"], data.alignment_matrix.map((r) =>
+    [r.tier, r.alignment, r.p50_ns_per_call, r.p95_ns_per_call]));
+  document.getElementById("experiment_rlsf").textContent = data.rlsf_paths;
+  const configs = Object.entries(data.footprint).flatMap(([profile, arches]) =>
+    Object.entries(arches).map(([arch, rows]) => ({label:`${arch} · ${profile}`, rows})));
+  new Chart(document.getElementById("experiment_footprint"), {
+    type:"bar", data:{labels:configs.map((c) => c.label), datasets:[
+      ["memoman", "Memoman"], ["rlsf", "rlsf"], ["tlsf", "Conte TLSF"], ["o1heap", "O1Heap"],
+    ].map(([key,label], i) => ({label, backgroundColor:COLORS[i], data:configs.map((c) => c.rows.find((r) => r.key === key)?.code_bytes)}))},
+    options:{responsive:true, maintainAspectRatio:false, animation:false, scales:{y:{beginAtZero:true}}},
+  });
+  document.getElementById("experiment_status").textContent =
+    "Local benchmark snapshot. Timings, capacity, and footprint come from separate runs and build profiles.";
 }
 
 let allRuns = [];
@@ -662,6 +845,16 @@ async function main() {
     .filter((r) => r && r.run && Array.isArray(r.examples));
   if (!allRuns.length) { msg.textContent = "No runs recorded yet."; return; }
 
+  try {
+    const response = await fetch("experiments.json", {cache:"no-store"});
+    if (!response.ok) throw new Error(response.status);
+    experimentSnapshot = await response.json();
+    if (experimentSnapshot.schema_version !== 1) throw new Error("Unsupported experiment schema");
+    renderExperimentSnapshot(experimentSnapshot);
+  } catch (error) {
+    document.getElementById("experiment_status").textContent = `Experiment snapshot unavailable: ${error.message}`;
+  }
+
   const sel = document.getElementById("branch");
   const selectBranch = (requested) => {
     const branches = [...new Set(allRuns.map((r) => r.run.branch))];
@@ -674,17 +867,30 @@ async function main() {
   document.getElementById("content").hidden = false;
   selectBranch();
   document.getElementById("local-run").onchange = async (event) => {
-    const file=event.target.files && event.target.files[0];
-    if (!file) return;
+      const files=Array.from(event.target.files || []);
+      if (!files.length) return;
     try {
-      const records=(await file.text()).split("\n").filter((line)=>line.trim()).map((line)=>JSON.parse(line));
+      const fileName=files.map((file)=>file.name).join(", ");
+      const records=(await Promise.all(files.map((file)=>file.text()))).flatMap((text)=>text.split("\n").filter((line)=>line.trim()).map((line)=>JSON.parse(line)));
       const wrapped=records.filter((record)=>record && record.run && Array.isArray(record.examples));
       const workloads=records.filter((record)=>record && typeof record.example === "string");
-      if (!wrapped.length && !workloads.length) throw new Error("No benchmark JSONL records found");
-      const local=wrapped.length ? wrapped : workloads.map((workload,index)=>({
-        run:{branch:"local-benchmark",commit:`local-${index+1}`,date:new Date(Date.now()+index).toISOString(),message:file.name},
+      const pathGroups=new Map();
+      for (const record of records.filter((x)=>x && x.benchmark==="tlsf_path" && x.schema_version===1)) {
+        const runId=record.run_id || "local-path-run";
+        if (!pathGroups.has(runId)) pathGroups.set(runId,{run:{branch:"local-benchmark",commit:runId,date:new Date(Date.now()+pathGroups.size).toISOString(),message:fileName},examples:[{example:"tlsf_path",run_id:runId,cases:[]}]});
+        pathGroups.get(runId).examples[0].cases.push(record);
+      }
+      const profileGroups=new Map();
+      for (const record of records.filter((x)=>x && x.benchmark==="tlsf_path_profile" && x.schema_version===1)) {
+        const runId=record.run_id || "local-profile-run";
+        if (!profileGroups.has(runId)) profileGroups.set(runId,{run:{branch:"local-benchmark",commit:`profile-${runId}`,date:new Date(Date.now()+profileGroups.size).toISOString(),message:fileName},examples:[{example:"tlsf_path_profile",run_id:runId,records:[]}]});
+        profileGroups.get(runId).examples[0].records.push(record);
+      }
+      if (!wrapped.length && !workloads.length && !pathGroups.size && !profileGroups.size) throw new Error("No supported benchmark JSONL records found");
+      const local=[...wrapped,...workloads.map((workload,index)=>({
+        run:{branch:"local-benchmark",commit:`local-${index+1}`,date:new Date(Date.now()+index).toISOString(),message:fileName},
         examples:[workload],
-      }));
+      })),...[...pathGroups.values()],...[...profileGroups.values()]];
       allRuns=allRuns.filter((record)=>record.run.branch!=="local-benchmark").concat(local);
       selectBranch("local-benchmark");
     } catch (error) { alert(`Could not load benchmark result: ${error.message}`); }
