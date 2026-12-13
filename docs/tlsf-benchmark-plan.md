@@ -119,6 +119,38 @@ Store instrumentation mode explicitly so dashboard queries cannot mix profiled a
 
 Do not change the allocator in response to a single outlier or a small median difference near measurement overhead. First identify a repeatable difference, then connect it to a path counter or capacity state, then make one targeted change and rerun the affected fixture plus the full trace.
 
+## Current follow-up diagnostics
+
+Three focused probes now supplement the broad stress and scene-stream workloads:
+
+- `make tail-diagnostics RUNS=7 CPU=2` records per-size/alignment allocation and
+  free latency histograms from paired Memoman/rlsf processes with equal total
+  budgets. Seven runs found the clearest remaining timing gap at 32-byte
+  alignment: Memoman allocation p99 was 195 TSC ticks versus rlsf's 156 in all
+  three size bands (16–255, 256–511, and 512–1023 bytes). Other groups' p99s
+  generally tied. The 39-tick timer step is coarse, so use these results to
+  target a fixture, not to claim broad latency dominance.
+- `make footprint-attribution` maps linked native text symbols to initialize,
+  allocate, free, and shared-helper groups. In the size build Memoman is 1,301
+  bytes versus rlsf's 1,101. The free group accounts for the largest positive
+  difference (400 vs 188 bytes); allocation is 485 vs 426, while initialize
+  and shared helpers are smaller or nearly equal. Symbol grouping depends on
+  compiler inlining and is diagnostic, not an exact per-operation cost model.
+- `make capacity-diagnostics` sweeps uniform request sizes and probes whether
+  larger blocks remain available after alternating, clustered, and full
+  releases in a 70 KiB total budget. At 16-byte alignment, Memoman's largest
+  successful swept request was 18,432 / 45,056 / 69,632 bytes after those
+  three release patterns, versus rlsf's 16,384 / 40,960 / 65,536. This is a
+  discrete sweep, not an exact maximum-block measurement. Uniform fills also
+  show Memoman ahead of rlsf in successful allocations at 17 bytes (2,196 vs
+  1,095) and 256 bytes (258 vs 243).
+
+The dashboard's published experiment snapshot contains the summarized results.
+Raw process records and capacity JSONL remain under `build/` for local analysis.
+The immediate allocator experiment should isolate the 32-byte allocation
+path, retain the same placement fingerprint, and rerun natural/mixed churn to
+check for regressions before changing the default.
+
 Examples:
 
 - High same-bin fallback or search cost: examine class mapping and bounded search behavior.

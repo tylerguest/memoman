@@ -348,3 +348,19 @@ shared-alloc-ab:
 	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
 	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_SHARED_ALLOC" \
 	  BENCH_AB_EXTRA_MODES="natural tail" bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: tail-diagnostics
+tail-diagnostics:
+	@mkdir -p build/tail-diagnostics
+	@raw=$$(mktemp -d "$(CURDIR)/build/tail-diagnostics/run.XXXXXX") && \
+	  CPU="$(or $(CPU),2)" REPEATS="$(or $(RUNS),7)" TAIL_ONLY=1 \
+	  BENCH_EQUAL_TOTAL_BUDGET=1 BENCH_TAIL_HISTOGRAM=1 \
+	  OUT="$$raw" RAW_DIR="$$raw" BUILD_DIR="$(CURDIR)/build/tail-diagnostics/bin" bench/run.sh && \
+	  python3 bench/report_tail_groups.py "$$raw" > "$$raw/summary.txt" && cat "$$raw/summary.txt"
+
+.PHONY: capacity-diagnostics footprint-attribution
+capacity-diagnostics:
+	bash bench/run_capacity_diagnostics.sh
+
+footprint-attribution: footprint-compare
+	python3 bench/footprint_attribution.py

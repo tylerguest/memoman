@@ -311,6 +311,63 @@ static inline void tail_layout(size_t* size, size_t* align) {
   *align = (size_t)4 << (xorshift32() & 3);
 }
 
+#define TAIL_HIST_LIMIT 1024u
+#define TAIL_HIST_SIZES 3u
+#define TAIL_HIST_ALIGNS 4u
+#define TAIL_HIST_GROUPS (TAIL_HIST_SIZES * TAIL_HIST_ALIGNS)
+
+static unsigned tail_group(size_t size, size_t align) {
+  const unsigned size_band = size < 256 ? 0 : size < 512 ? 1 : 2;
+  const unsigned align_band = align < 8 ? 0 : align < 16 ? 1 : align < 32 ? 2 : 3;
+  return size_band * TAIL_HIST_ALIGNS + align_band;
+}
+
+static unsigned tail_bucket(uint64_t ticks, uint64_t overhead) {
+  const uint64_t adjusted = ticks > overhead ? ticks - overhead : 0;
+  return adjusted < TAIL_HIST_LIMIT ? (unsigned)adjusted : TAIL_HIST_LIMIT;
+}
+
+/* Reconstruct request classes after measurement so classification and
+** counter writes cannot change the allocator's cache state between calls. */
+static void print_tail_histograms(uint32_t start_rng, const unsigned* initial,
+                                  unsigned live, uint64_t overhead) {
+  static unsigned counts[2][TAIL_HIST_GROUPS][TAIL_HIST_LIMIT + 1];
+  unsigned active[MAX_LIVE];
+  memcpy(active, initial, live * sizeof(*active));
+  memset(counts, 0, sizeof(counts));
+  rng = start_rng;
+  for (unsigned k = 0; k < TAIL_OPS; k++) {
+    const unsigned slot = k % live;
+    counts[1][active[slot]][tail_bucket(tf[k], overhead)]++;
+    size_t size, align;
+    tail_layout(&size, &align);
+    active[slot] = tail_group(size, align);
+    counts[0][active[slot]][tail_bucket(ta[k], overhead)]++;
+  }
+
+  const unsigned min_size[] = {16, 256, 512};
+  const unsigned max_size[] = {255, 511, 1023};
+  printf("\"histogram\":{\"tick_limit\":%u,\"groups\":[", TAIL_HIST_LIMIT);
+  for (unsigned group = 0; group < TAIL_HIST_GROUPS; group++) {
+    const unsigned size_band = group / TAIL_HIST_ALIGNS;
+    printf("%s{\"min_size\":%u,\"max_size\":%u,\"requested_alignment\":%u",
+           group ? "," : "", min_size[size_band], max_size[size_band],
+           4u << (group % TAIL_HIST_ALIGNS));
+    for (unsigned op = 0; op < 2; op++) {
+      printf(",\"%s\":[", op ? "free" : "alloc");
+      const char* separator = "";
+      for (unsigned tick = 0; tick <= TAIL_HIST_LIMIT; tick++) {
+        if (!counts[op][group][tick]) continue;
+        printf("%s[%u,%u]", separator, tick, counts[op][group][tick]);
+        separator = ",";
+      }
+      printf("]");
+    }
+    printf("}");
+  }
+  printf("]},");
+}
+
 static void print_quantiles(const char* name, uint64_t* v, uint64_t overhead) {
   static const double q[] = {0.5, 0.99, 0.999, 0.9999};
   static const char* const names[] = {"p50", "p99", "p999", "p9999"};
@@ -345,6 +402,12 @@ static void print_tail(const bench_alloc_t* a, uint64_t overhead) {
     tail_layout(&s->size, &s->align);
     s->p = a->alloc(st, s->size, s->align);
     failures += s->p == NULL;
+  }
+  const int histogram = getenv("BENCH_TAIL_HISTOGRAM") != NULL;
+  const uint32_t start_rng = rng;
+  unsigned initial[MAX_LIVE];
+  if (histogram) {
+    for (unsigned j = 0; j < live; j++) initial[j] = tail_group(slots[j].size, slots[j].align);
   }
 #ifdef BENCH_CHURN_PROFILE
   if (churn_replay_pass) churn_profile_replay_begin();
@@ -386,6 +449,7 @@ static void print_tail(const bench_alloc_t* a, uint64_t overhead) {
       a->free(st, slots[j].p, slots[j].size, slots[j].align);
     }
   printf("\"tail\":{\"ops\":%u,\"warmup_ops\":%u,\"failures\":%llu,\"misaligned_slots\":%llu,", TAIL_OPS, TAIL_WARMUP_OPS, failures, misaligned_slots);
+  if (histogram) print_tail_histograms(start_rng, initial, live, overhead);
   print_quantiles("alloc", ta, overhead);
   printf(",");
   print_quantiles("free", tf, overhead);

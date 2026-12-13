@@ -17,6 +17,7 @@
 #
 # Env:
 #   CPU=N        CPU to pin the timing run to (default 2; empty = no pinning)
+#   TAIL_ONLY=1  build and run only the tail benchmark, preserving each process result
 #   SIZE_ONLY=1  build linked code size probes without timing runs
 #   BENCH_OPT=   C optimization flags (default -O2)
 #   BATCHES=N    timed batches per size range (default 2000)
@@ -124,8 +125,13 @@ if [ "${SIZE_ONLY:-0}" != 1 ]; then
   $CC $CFLAGS -std=c11 -I. -c stress.c -o "$B/stress.o"
   $CC -o "$B/stress" "$B/stress.o" "${all_objs[@]}" -lpthread -ldl
   runner=()
-  if [ -n "$CPU" ] && command -v taskset >/dev/null; then runner=(taskset -c "$CPU"); fi
-  for mode in mixed natural align capacity tail; do
+  if [ -n "$CPU" ]; then
+    command -v taskset >/dev/null || { echo "CPU pinning requires taskset" >&2; exit 2; }
+    runner=(taskset -c "$CPU")
+  fi
+  modes=(mixed natural align capacity tail)
+  if [ "${TAIL_ONLY:-0}" = 1 ]; then modes=(tail); fi
+  for mode in "${modes[@]}"; do
     for ((rep=0; rep<REPEATS; rep++)); do
       echo "running stress benchmark: $mode (run $((rep + 1))/$REPEATS, order offset $rep)"
       mkdir -p "$RAW_DIR/run-$((rep + 1))"
@@ -135,14 +141,20 @@ if [ "${SIZE_ONLY:-0}" != 1 ]; then
   done
 fi
 
-if [ "${SIZE_ONLY:-0}" = 1 ]; then
+if [ "${SIZE_ONLY:-0}" = 1 ] || [ "${TAIL_ONLY:-0}" = 1 ]; then
   {
     printf 'commit=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
     printf 'c_flags=%s\nmemoman_flags=%s\n' "$CFLAGS" "$MEMOMAN_CFLAGS"
     printf 'rust_opt_level=%s\n' "${CARGO_PROFILE_RELEASE_OPT_LEVEL:-3}"
+    printf 'cpu=%s\nrepeats=%s\nequal_total_budget=%s\n' "$CPU" "$REPEATS" "${BENCH_EQUAL_TOTAL_BUDGET:-unset}"
     if command -v rustc >/dev/null; then rustc --version; fi
     sha256sum "$ROOT/src/memoman.c" size_probe.c rlsf_ffi/Cargo.lock
   } >"$OUT/metadata.txt"
+fi
+
+if [ "${TAIL_ONLY:-0}" = 1 ]; then
+  echo "Tail diagnostics in $RAW_DIR"
+  exit 0
 fi
 
 # Code size: the probe linked with one allocator, minus the probe linked with none (BENCH_NULL).

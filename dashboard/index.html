@@ -158,6 +158,12 @@
     </div>
     <details class="card scroll"><summary>Paired optimization results</summary><p>Baseline and candidate medians in TSC ticks. Wins count pairs where the candidate was faster.</p><table class="status" id="experiment_ab"></table></details>
     <details class="card scroll"><summary>Allocation tail by path</summary><p>Replay timings include timer overhead. Counts at and above p99 are reported separately.</p><table class="status" id="experiment_tail"></table></details>
+    <details class="card scroll"><summary>Current allocator gaps and diagnostics</summary>
+      <p>Targeted follow-up probes. Tail measurements use seven paired runs on CPU 2; footprint attribution uses native builds and is sensitive to compiler inlining.</p>
+      <h3>Tail latency by request size and alignment</h3><table class="status" id="diagnostic_tail"></table>
+      <h3>Native linked code attribution</h3><table class="status" id="diagnostic_footprint"></table>
+      <h3>Capacity probes</h3><p>Counts before failure for uniform fills; otherwise largest successful request from the listed sweep. Fragmentation patterns were run for Memoman, rlsf, and Conte TLSF; O1Heap’s fixed block-size behavior was excluded.</p><table class="status" id="diagnostic_capacity"></table>
+    </details>
     <details class="card scroll"><summary>Controlled alignment and rlsf fixtures</summary><table class="status" id="experiment_alignment"></table><pre id="experiment_rlsf"></pre></details>
 
     <h2 id="tlsf-paths">TLSF path probes</h2>
@@ -815,6 +821,13 @@ function renderExperimentSnapshot(data) {
       row.split ? "Yes" : "No", row.preceding_free_neighbors, row.count, row.p50_ticks, row.p95_ticks, row.at_p99, row.above_p99])));
   table("experiment_alignment", ["Search tier", "Alignment B", "p50 ns/call", "p95 ns/call"], data.alignment_matrix.map((r) =>
     [r.tier, r.alignment, r.p50_ns_per_call, r.p95_ns_per_call]));
+  const diag = data.diagnostics;
+  table("diagnostic_tail", ["Request size", "Alignment", "Operation", "Memoman p99 ticks", "rlsf p99 ticks"],
+    diag.tail_groups.map((r) => [`${r.min_size}–${r.max_size} B`, `${r.alignment} B`, r.operation, r.memoman_p99, r.rlsf_p99]));
+  table("diagnostic_footprint", ["Build profile", "Path group", "Memoman bytes", "rlsf bytes", "Difference"],
+    diag.footprint.map((r) => [r.profile, r.group, r.memoman, r.rlsf, r.memoman - r.rlsf]));
+  table("diagnostic_capacity", ["Probe", "Memoman", "rlsf", "Conte TLSF", "O1Heap"],
+    diag.capacity.map((r) => [r.probe, r.memoman, r.rlsf, r.conte_tlsf, r.o1heap]));
   document.getElementById("experiment_rlsf").textContent = data.rlsf_paths;
   const configs = Object.entries(data.footprint).flatMap(([profile, arches]) =>
     Object.entries(arches).map(([arch, rows]) => ({label:`${arch} · ${profile}`, rows})));
