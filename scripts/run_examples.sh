@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # Builds and runs the baseline example programs and writes one JSON line per
-# example to results/<commit>.jsonl (first line: run metadata).
+# example to results/<commit>.jsonl (first line: run metadata). If RAYLIB_DIR is
+# set, also runs the Raylib image allocator integration benchmark.
 # Compare two runs with: diff <(jq -S . results/A.jsonl) <(jq -S . results/B.jsonl)
 #
 # Env:
@@ -65,6 +66,17 @@ for ex in "${EXAMPLES[@]}"; do
   echo "$line" >> "$OUT"
   echo "$ex: done"
 done
+
+if [[ -n "${RAYLIB_DIR:-}" ]]; then
+  if line=$(scripts/run_raylib_benchmark.sh); then
+    echo "$line" >> "$OUT"
+    echo "raylib_images: done"
+  else
+    echo '{"example":"raylib_images","error":"benchmark_failed"}' >> "$OUT"
+    echo "warning: raylib_images failed" >&2
+    status=1
+  fi
+fi
 
 echo "results: $OUT"
 exit $status

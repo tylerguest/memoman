@@ -93,6 +93,7 @@
       <a href="#comparison">rlsf comparison</a>
       <a href="#speed">Speed</a>
       <a href="#latency">Latency</a>
+      <a href="#raylib">Raylib integration</a>
       <a href="#measured-performance">Measured performance</a>
     </nav>
     <h2 id="correctness">Correctness</h2>
@@ -141,6 +142,23 @@
       <div class="card"><h3>frame_loop end-of-frame cleanup</h3><p>freeing all per-frame allocations, p50 / p99 (µs)</p><div class="chart"><canvas id="fl_cleanup"></canvas></div></div>
       <div class="card"><h3>mcu_queue p99</h3><p>packet buffers on a 64 KiB arena</p><div class="chart"><canvas id="mcu_lat"></canvas></div></div>
       <div class="card"><h3>doc_store p99</h3><p>record store, realloc-grown fields, 64-byte aligned buffers</p><div class="chart"><canvas id="ds_lat"></canvas></div></div>
+    </div>
+
+    <h2 id="raylib">Raylib image allocator workload</h2>
+    <p class="sub" id="raylib_summary">A pinned Raylib image-decoding workload compares its default allocator with Memoman on the same asset lifecycle. It runs without a window or GPU context.</p>
+    <div class="grid pair">
+      <div class="card"><h3>Decode + unload time (ms)</h3><p>Same 40-cycle CPU image workload; includes the allocator-hook telemetry.</p><div class="chart"><canvas id="raylib_time"></canvas></div></div>
+      <div class="card"><h3>Decode and release phases (ms)</h3><p>Separate medians show whether time is spent decoding images or freeing their pixel buffers.</p><div class="chart"><canvas id="raylib_phases"></canvas></div></div>
+      <div class="card"><h3>Peak request vs Memoman used blocks (MiB)</h3><p>Requested live bytes vs Memoman block bytes including per-allocation headers; excludes control data and OS/GPU memory.</p><div class="chart"><canvas id="raylib_memory"></canvas></div></div>
+      <div class="card"><h3>Allocator hook calls per cycle</h3><p>Allocation requests and frees routed through Raylib's hooks.</p><div class="chart"><canvas id="raylib_calls"></canvas></div></div>
+    </div>
+    <h2>Raylib game-loop allocations</h2>
+    <p class="sub" id="raylib_scene_summary">A headless 600-frame workload uses Raylib's public memory API for persistent entities, short-lived frame data, and a growing command buffer.</p>
+    <div class="grid pair">
+      <div class="card"><h3>Frame workload time (µs/frame)</h3><p>Median across three runs; allocation hooks use the same backends as image decoding.</p><div class="chart"><canvas id="raylib_scene_time"></canvas></div></div>
+      <div class="card"><h3>Peak request vs Memoman used blocks (MiB)</h3><p>Peak live request bytes vs Memoman allocation block bytes including per-allocation headers.</p><div class="chart"><canvas id="raylib_scene_memory"></canvas></div></div>
+      <div class="card"><h3>Allocator calls per frame</h3><p>Application-side requests, reallocations, and frees through Raylib's public memory functions.</p><div class="chart"><canvas id="raylib_scene_calls"></canvas></div></div>
+      <div class="card"><h3>Command-buffer reallocs per 100 frames</h3><p>How often Raylib's realloc hook grows in place or moves the buffer.</p><div class="chart"><canvas id="raylib_scene_realloc"></canvas></div></div>
     </div>
     <section aria-labelledby="measured-performance">
       <h2 id="measured-performance">Measured performance</h2>
@@ -247,7 +265,9 @@ function renderStatus() {
 }
 
 function errorsOf(r) {
-  return r.examples.reduce((sum, e) => sum + (e.integrity_errors || 0) + (e.validate_errors || 0), 0);
+  return r.examples.reduce((sum, e) => sum + (e.integrity_errors || 0) + (e.validate_errors || 0) +
+    (e.image_errors || 0) + (e.failures || 0) + (e.tracking_errors || 0) +
+    (String(e.example || "").startsWith("raylib_") && e.all_ok === false ? 1 : 0), 0);
 }
 
 function renderChanges() {
@@ -375,6 +395,102 @@ function render(branch) {
   ]);
   lineChart("mcu_lat", ["malloc", "free"].map((op) => ({ label: op, value: p99("mcu_queue", op) })));
   lineChart("ds_lat", ["malloc", "realloc", "free", "memalign64"].map((op) => ({ label: op, value: p99("doc_store", op) })));
+
+  const ray = (r) => ex(r, "raylib_images");
+  const rayMetric = (backend, key, divisor = 1) => (r) => {
+    const workload = ray(r);
+    if (!workload || !workload.all_ok) return null;
+    const value = get(workload, `${backend}.${key}`);
+    return value == null ? null : value / divisor;
+  };
+  lineChart("raylib_time", [
+    { label: "C allocator", value: rayMetric("baseline", "stream_ns", 1e6) },
+    { label: "Memoman", value: rayMetric("memoman", "stream_ns", 1e6) },
+  ], { zero: false });
+  lineChart("raylib_phases", [
+    { label: "C decode", value: rayMetric("baseline", "decode_ns", 1e6) },
+    { label: "Memoman decode", value: rayMetric("memoman", "decode_ns", 1e6) },
+    { label: "C unload", value: rayMetric("baseline", "unload_ns", 1e6) },
+    { label: "Memoman unload", value: rayMetric("memoman", "unload_ns", 1e6) },
+  ]);
+  lineChart("raylib_memory", [
+    { label: "Peak live requested", value: rayMetric("baseline", "peak_live_requested_bytes", 1048576) },
+    { label: "Memoman used pool blocks", value: (r) => {
+      const workload = ray(r), value = workload?.peak_memoman_used_block_bytes;
+      return !workload || !workload.all_ok || value == null ? null : value / 1048576;
+    } },
+  ]);
+  const rayCalls = (backend, type) => (r) => {
+    const e = ray(r), m = e && e[backend];
+    if (!m || !e.all_ok || !e.cycles) return null;
+    const alloc = (m.malloc_calls || 0) + (m.calloc_calls || 0) + (m.realloc_calls || 0);
+    return (type === "alloc" ? alloc : (m.free_calls || 0)) / e.cycles;
+  };
+  lineChart("raylib_calls", [
+    { label: "C allocator requests", value: rayCalls("baseline", "alloc") },
+    { label: "C allocator frees", value: rayCalls("baseline", "free") },
+    { label: "Memoman requests", value: rayCalls("memoman", "alloc") },
+    { label: "Memoman frees", value: rayCalls("memoman", "free") },
+  ]);
+  const scene = (r) => ex(r, "raylib_scene_loop");
+  const sceneMetric = (backend, key, divisor = 1) => (r) => {
+    const workload = scene(r), value = get(workload, `${backend}.${key}`);
+    return !workload || !workload.all_ok || value == null ? null : value / divisor;
+  };
+  lineChart("raylib_scene_time", [
+    { label: "C allocator", value: (r) => { const w = scene(r), v = sceneMetric("baseline", "frame_ns")(r); return !w?.all_ok || v == null || !w.frames ? null : v / w.frames / 1000; } },
+    { label: "Memoman", value: (r) => { const w = scene(r), v = sceneMetric("memoman", "frame_ns")(r); return !w?.all_ok || v == null || !w.frames ? null : v / w.frames / 1000; } },
+  ], { zero: false });
+  lineChart("raylib_scene_memory", [
+    { label: "Peak live requested", value: sceneMetric("baseline", "peak_live_requested_bytes", 1048576) },
+    { label: "Memoman used blocks", value: (r) => {
+      const workload = scene(r), value = workload?.peak_memoman_used_block_bytes;
+      return !workload || !workload.all_ok || value == null ? null : value / 1048576;
+    } },
+  ]);
+  const sceneCalls = (backend, key) => (r) => {
+    const workload = scene(r), metrics = workload && workload[backend];
+    return !metrics || !workload.all_ok || !workload.frames ? null : metrics[key] / workload.frames;
+  };
+  lineChart("raylib_scene_calls", [
+    { label: "C requests", value: (r) => {
+      const getCalls = (k) => sceneCalls("baseline", k)(r) || 0;
+      return scene(r)?.all_ok ? getCalls("malloc_calls") + getCalls("calloc_calls") + getCalls("realloc_calls") : null;
+    } },
+    { label: "Memoman requests", value: (r) => {
+      const getCalls = (k) => sceneCalls("memoman", k)(r) || 0;
+      return scene(r)?.all_ok ? getCalls("malloc_calls") + getCalls("calloc_calls") + getCalls("realloc_calls") : null;
+    } },
+    { label: "C frees", value: sceneCalls("baseline", "free_calls") },
+    { label: "Memoman frees", value: sceneCalls("memoman", "free_calls") },
+  ]);
+  const sceneReallocs = (backend, key) => (r) => {
+    const workload = scene(r), metrics = workload && workload[backend];
+    return !metrics || !workload.all_ok || !workload.frames ? null : 100 * metrics[key] / workload.frames;
+  };
+  lineChart("raylib_scene_realloc", [
+    { label: "C in place", value: sceneReallocs("baseline", "realloc_in_place") },
+    { label: "C moved", value: sceneReallocs("baseline", "realloc_moved") },
+    { label: "Memoman in place", value: sceneReallocs("memoman", "realloc_in_place") },
+    { label: "Memoman moved", value: sceneReallocs("memoman", "realloc_moved") },
+  ]);
+  const latestRay = runs.length ? ray(runs[runs.length - 1]) : null;
+  const raySummary = document.getElementById("raylib_summary");
+  if (latestRay) {
+    const b = latestRay.baseline || {}, m = latestRay.memoman || {};
+    raySummary.textContent = `Latest: Raylib ${String(latestRay.raylib_commit || "unknown").slice(0, 12)}, ${latestRay.cycles || 0} cycles, ${Number(latestRay.arena_bytes || 0).toLocaleString()} B arena. ` +
+      `Hook calls (malloc/calloc/realloc/free): C ${b.malloc_calls || 0}/${b.calloc_calls || 0}/${b.realloc_calls || 0}/${b.free_calls || 0}; ` +
+      `Memoman ${m.malloc_calls || 0}/${m.calloc_calls || 0}/${m.realloc_calls || 0}/${m.free_calls || 0}. ` +
+      `Workload integrity: ${latestRay.all_ok ? "passed" : "failed"}.`;
+  }
+  const latestScene = runs.length ? scene(runs[runs.length - 1]) : null;
+  const sceneSummary = document.getElementById("raylib_scene_summary");
+  if (latestScene) {
+    const b = latestScene.baseline || {}, m = latestScene.memoman || {};
+    sceneSummary.textContent = `Latest: ${latestScene.frames || 0} frames, ${Number(latestScene.arena_bytes || 0).toLocaleString()} B arena. ` +
+      `Realloc stays/moves: C ${b.realloc_in_place || 0}/${b.realloc_moved || 0}; Memoman ${m.realloc_in_place || 0}/${m.realloc_moved || 0}. ` +
+      `Workload integrity: ${latestScene.all_ok ? "passed" : "failed"}.`;
+  }
 }
 
 let allRuns = [];

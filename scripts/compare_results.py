@@ -18,7 +18,10 @@ Exit status: 0 always (changes are reported, not judged).
 import json
 import sys
 
-IGNORED_KEYS = {"ticks_per_ns", "timer_overhead", "elapsed_s", "timer", "ops_per_s", "heap_rounds", "timing"}
+IGNORED_KEYS = {
+    "ticks_per_ns", "timer_overhead", "elapsed_s", "timer", "ops_per_s", "heap_rounds", "timing",
+    "decode_ns", "unload_ns", "stream_ns", "frame_ns",
+}
 IGNORED_PREFIXES = ("multi_heap.threads",)
 
 

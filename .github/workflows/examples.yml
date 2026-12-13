@@ -29,6 +29,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Pinned fixture and API source for the Raylib image allocator workload.
+      - uses: actions/checkout@v7
+        with:
+          repository: raysan5/raylib
+          ref: 1afdde72024e1baa55a7564c32ba140811d0188e
+          path: build/raylib-src
+
       # ThreadSanitizer can't map its shadow memory with the runner kernel's
       # default ASLR entropy (32 bits); 28 is the usual workaround.
       - name: Allow ThreadSanitizer
@@ -41,6 +48,8 @@ jobs:
       - name: make check
         id: check
         continue-on-error: true
+        env:
+          RAYLIB_DIR: build/raylib-src
         run: make check
 
       - name: Keep results and logs

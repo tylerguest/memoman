@@ -27,7 +27,7 @@ FLAGS_STAMP = $(BIN_DIR)/.cflags
 # -MMD covers each test's own headers (test_framework.h).
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
-.PHONY: all clean debug benchmark run check check-wasm lib install
+.PHONY: all clean debug benchmark run check check-wasm lib install raylib-bench
 .PHONY: extras bench bench-compare
 .PHONY: wcet
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
@@ -114,6 +114,10 @@ $(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC) $(LIB_HEADERS)
 	$(CC) $(BASE_FLAGS) -O3 -flto -DNDEBUG -o $(WCET_BIN) $(EXTRAS_DIR)/wcet_benchmark.c
 
 examples: $(EXAMPLE_BINS)
+
+# Raylib integration benchmark; expects a source checkout in ../raylib by default.
+raylib-bench:
+	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" scripts/run_raylib_benchmark.sh
 
 $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES): %: $(EXAMPLES_BIN_DIR)/%
 
