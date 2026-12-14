@@ -33,6 +33,7 @@ RAW=${RESULT_FILE%.jsonl}.pairs.jsonl
 mkdir -p "$(dirname "$RESULT_FILE")"
 : > "$RAW"
 SCENARIOS=(campaign backtrack large_asset_churn)
+run_failed=0
 for ((run=1;run<=RUNS;run++)); do
   for ((scenario=0;scenario<${#SCENARIOS[@]};scenario++)); do
     first=$(((run+scenario)%5))
@@ -47,9 +48,14 @@ for ((run=1;run<=RUNS;run++)); do
       echo "room stream ${SCENARIOS[$scenario]} pair $run/$RUNS: done" >&2
     else
       echo "room stream ${SCENARIOS[$scenario]} pair $run/$RUNS: FAILED" >&2
+      run_failed=1
     fi
   done
 done
+if ((run_failed)); then
+  echo "one or more room-stream benchmark processes failed; refusing to summarize partial results" >&2
+  exit 1
+fi
 python3 - "$RAW" "$RESULT_FILE" "$RAYLIB_COMMIT" "$RUNS" <<'PY'
 import copy, hashlib, json, pathlib, platform, random, statistics, subprocess, sys
 raw, output, raylib_commit, expected_runs = sys.argv[1:]
