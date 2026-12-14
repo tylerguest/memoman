@@ -13,6 +13,8 @@ HIST_BIN = $(EXTRAS_BIN_DIR)/latency_histogram
 WCET_BIN = $(EXTRAS_BIN_DIR)/wcet_benchmark
 PATH_EDGES_BIN = $(EXTRAS_BIN_DIR)/memoman_path_edges
 PATH_COMPARE_BIN = $(EXTRAS_BIN_DIR)/tlsf_path_compare
+PATH_COMPARE_ROUNDS ?= 20
+PATH_COMPARE_ROUNDS_STAMP = $(BIN_DIR)/.path-compare-rounds
 BENCH_BIN = $(EXTRAS_BIN_DIR)/benchmark_suite
 EXAMPLES_BIN_DIR = examples/bin
 # Baseline workloads (one JSON result line each); run them with scripts/run_examples.sh.
@@ -122,7 +124,7 @@ $(WCET_BIN): $(EXTRAS_DIR)/wcet_benchmark.c $(SRC) $(LIB_HEADERS)
 tlsf-path-bench: wcet $(PATH_EDGES_BIN) $(PATH_COMPARE_BIN) build/churn-profile
 	@mkdir -p build/tlsf-path-bench
 	@if [ -n "$(CPU)" ] && ! command -v taskset >/dev/null 2>&1; then echo "CPU pinning requested but taskset is unavailable" >&2; exit 2; fi
-	@{ printf 'commit='; git rev-parse HEAD; printf 'working_tree='; if [ -z "$$(git status --porcelain)" ]; then echo clean; else echo dirty; fi; printf 'compiler='; $(CC) --version | head -n 1; printf 'wcet_flags=$(BASE_FLAGS) -O3 -flto -DNDEBUG\n'; printf 'path_edge_flags=$(BASE_FLAGS) -O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4\n'; printf 'path_compare_flags=-std=c11 -O3 -DNDEBUG -Wall -Wextra -Werror\n'; printf 'churn_flags=$(BASE_FLAGS) -O2 -DNDEBUG -DBENCH_CHURN_PROFILE -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4\n'; printf 'scene_stream_flags=-O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=20 -DMEMOMAN_SL_LOG2=4\n'; uname -a; sha256sum src/memoman.c extras/wcet_benchmark.c extras/memoman_path_edges.c extras/tlsf_path_compare.c bench/stress.c bench/churn_profile.c bench/scene_stream.c bench/third_party/tlsf/tlsf.c; } > build/tlsf-path-bench/metadata.txt
+	@{ printf 'commit='; git rev-parse HEAD; printf 'working_tree='; if [ -z "$$(git status --porcelain)" ]; then echo clean; else echo dirty; fi; printf 'compiler='; $(CC) --version | head -n 1; printf 'wcet_flags=$(BASE_FLAGS) -O3 -flto -DNDEBUG\n'; printf 'path_edge_flags=$(BASE_FLAGS) -O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4\n'; printf 'path_compare_flags=-std=c11 -O3 -DNDEBUG -Wall -Wextra -Werror -DPATH_ROUNDS=$(PATH_COMPARE_ROUNDS)\n'; printf 'churn_flags=$(BASE_FLAGS) -O2 -DNDEBUG -DBENCH_CHURN_PROFILE -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4\n'; printf 'scene_stream_flags=-O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=20 -DMEMOMAN_SL_LOG2=4\n'; uname -a; sha256sum src/memoman.c extras/wcet_benchmark.c extras/memoman_path_edges.c extras/tlsf_path_compare.c bench/stress.c bench/churn_profile.c bench/scene_stream.c bench/third_party/tlsf/tlsf.c; } > build/tlsf-path-bench/metadata.txt
 	@if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" env WCET_JSONL_PATH=build/tlsf-path-bench/memoman-paths.jsonl MEMOMAN_BENCH_RUN_ID="$$(date -u +%Y%m%dT%H%M%SZ)" MEMOMAN_BENCH_METADATA_FILE=build/tlsf-path-bench/metadata.txt ./$(WCET_BIN) > build/tlsf-path-bench/memoman-paths.txt; else WCET_JSONL_PATH=build/tlsf-path-bench/memoman-paths.jsonl MEMOMAN_BENCH_RUN_ID="$$(date -u +%Y%m%dT%H%M%SZ)" MEMOMAN_BENCH_METADATA_FILE=build/tlsf-path-bench/metadata.txt ./$(WCET_BIN) > build/tlsf-path-bench/memoman-paths.txt; fi
 	@if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" ./$(PATH_EDGES_BIN) > build/tlsf-path-bench/memoman-path-edges.jsonl; else ./$(PATH_EDGES_BIN) > build/tlsf-path-bench/memoman-path-edges.jsonl; fi
 	@if [ -n "$(CPU)" ]; then taskset -c "$(CPU)" ./$(PATH_COMPARE_BIN) > build/tlsf-path-bench/memoman-vs-conte-paths.jsonl; else ./$(PATH_COMPARE_BIN) > build/tlsf-path-bench/memoman-vs-conte-paths.jsonl; fi
@@ -137,10 +139,14 @@ $(PATH_EDGES_BIN): extras/memoman_path_edges.c $(SRC) $(LIB_HEADERS)
 	@mkdir -p $(EXTRAS_BIN_DIR)
 	$(CC) $(BASE_FLAGS) -O3 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -o $@ $<
 
-$(PATH_COMPARE_BIN): extras/tlsf_path_compare.c $(SRC)
+$(PATH_COMPARE_ROUNDS_STAMP): FORCE
+	@mkdir -p $(BIN_DIR)
+	@echo '$(PATH_COMPARE_ROUNDS)' | cmp -s - $@ || echo '$(PATH_COMPARE_ROUNDS)' > $@
+
+$(PATH_COMPARE_BIN): extras/tlsf_path_compare.c $(SRC) $(PATH_COMPARE_ROUNDS_STAMP)
 	@mkdir -p $(EXTRAS_BIN_DIR)
 	@bench/fetch.sh tlsf
-	$(CC) -std=c11 -O3 -DNDEBUG -Wall -Wextra -Werror -DMEMOMAN_MAX_BLOCK_LOG2=20 -DMEMOMAN_SL_LOG2=4 -o $@ extras/tlsf_path_compare.c $(SRC) bench/third_party/tlsf/tlsf.c
+	$(CC) -std=c11 -O3 -DNDEBUG -Wall -Wextra -Werror -DPATH_ROUNDS=$(PATH_COMPARE_ROUNDS) -DMEMOMAN_MAX_BLOCK_LOG2=20 -DMEMOMAN_SL_LOG2=4 -o $@ extras/tlsf_path_compare.c $(SRC) bench/third_party/tlsf/tlsf.c
 
 # The full local benchmark pass combines controlled paths and attribution with
 # the application-style Memoman-vs-Conte-TLSF scene lifecycle workload.

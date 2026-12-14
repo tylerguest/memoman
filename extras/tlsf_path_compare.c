@@ -35,6 +35,8 @@ typedef struct { uint64_t min, p50, p95, p99, max, mean; } stats_t;
 
 static _Alignas(64) unsigned char arena[PATH_ARENA_BYTES];
 static uint64_t round_p50[2][PATH_ROUNDS];
+/* Outcome counters are gathered after each timed realloc batch. */
+static uint64_t realloc_outcomes[2][3]; /* in-place, moved, failed */
 static const char *backend_names[] = {"memoman", "conte_tlsf"};
 static const char *fixture_names[] = {
   "malloc_64", "malloc_failure_near_arena_size", "free_no_neighbors_512", "free_left_neighbor_512",
@@ -54,6 +56,58 @@ static uint64_t now_ns(void) {
 static int cmp_u64(const void *a, const void *b) {
   uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
   return (x > y) - (x < y);
+}
+
+#if PATH_ROUNDS >= 20
+static int cmp_i64(const void *a, const void *b) {
+  int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+  return (x > y) - (x < y);
+}
+
+static int cmp_double(const void *a, const void *b) {
+  double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+
+static double median_i64(const int64_t *values, size_t count) {
+  int64_t sorted[PATH_ROUNDS];
+  memcpy(sorted, values, count * sizeof(sorted[0]));
+  qsort(sorted, count, sizeof(sorted[0]), cmp_i64);
+  if (count & 1u) return (double)sorted[count / 2u];
+  return ((double)sorted[count / 2u - 1u] + (double)sorted[count / 2u]) / 2.0;
+}
+
+static uint64_t bootstrap_next(uint64_t *state) {
+  uint64_t x = *state;
+  x ^= x >> 12;
+  x ^= x << 25;
+  x ^= x >> 27;
+  *state = x;
+  return x * UINT64_C(2685821657736338717);
+}
+#endif
+
+static void paired_delta_summary(unsigned fixture, double *median, double *low, double *high) {
+  *median = *low = *high = 0.0;
+#if PATH_ROUNDS >= 20
+  enum { RESAMPLES = 20000 };
+  int64_t deltas[PATH_ROUNDS], sample[PATH_ROUNDS];
+  double estimates[RESAMPLES];
+  for (size_t r = 0; r < PATH_ROUNDS; ++r)
+    deltas[r] = (int64_t)round_p50[CONTE_TLSF][r] - (int64_t)round_p50[MEMOMAN][r];
+  *median = median_i64(deltas, PATH_ROUNDS);
+  uint64_t seed = UINT64_C(0x9e3779b97f4a7c15) ^ (uint64_t)fixture;
+  for (unsigned b = 0; b < RESAMPLES; ++b) {
+    for (size_t i = 0; i < PATH_ROUNDS; ++i)
+      sample[i] = deltas[bootstrap_next(&seed) % PATH_ROUNDS];
+    estimates[b] = median_i64(sample, PATH_ROUNDS);
+  }
+  qsort(estimates, RESAMPLES, sizeof(estimates[0]), cmp_double);
+  *low = estimates[(RESAMPLES * 25u) / 1000u];
+  *high = estimates[(RESAMPLES * 975u) / 1000u];
+#else
+  (void)fixture;
+#endif
 }
 
 static stats_t summarize(const uint64_t *values, size_t count) {
@@ -109,7 +163,7 @@ static void heap_free(backend_t backend, void *heap, void *ptr) {
 
 static int run_sample(backend_t backend, fixture_t fixture, uint64_t *elapsed) {
   void *heap = heap_init(backend);
-  void *left[PATH_BATCH], *target[PATH_BATCH], *right[PATH_BATCH], *guard[PATH_BATCH];
+  void *left[PATH_BATCH], *target[PATH_BATCH], *right[PATH_BATCH], *guard[PATH_BATCH], *resized[PATH_BATCH];
   if (!heap) return 0;
   uint64_t start, end;
 
@@ -182,24 +236,32 @@ static int run_sample(backend_t backend, fixture_t fixture, uint64_t *elapsed) {
         guard[i] = heap_alloc(backend, heap, 512u, 16u);
         if (!guard[i]) return 0;
       }
-      if (fixture == REALLOC_GROW) heap_free(backend, heap, guard[i]);
     }
+    /* Allocate the complete layout before releasing growth guards; otherwise
+       later setup allocations can reuse a freed guard and alter the path. */
+    if (fixture == REALLOC_GROW)
+      for (size_t i = 0; i < PATH_BATCH; ++i) heap_free(backend, heap, guard[i]);
     const size_t new_size = fixture == REALLOC_SHRINK ? 128u :
                             fixture == REALLOC_GROW ? 512u :
                             fixture == REALLOC_MOVE ? 1024u : PATH_ARENA_BYTES - 64u;
     start = now_ns();
     for (size_t i = 0; i < PATH_BATCH; ++i) {
-      void *resized = heap_realloc(backend, heap, target[i], new_size);
-      if (fixture == REALLOC_FAIL) {
-        if (resized) return 0;
-      } else {
-        if (!resized) return 0;
-        target[i] = resized;
-      }
+      resized[i] = heap_realloc(backend, heap, target[i], new_size);
     }
     end = now_ns();
     *elapsed = (end - start) / PATH_BATCH;
     for (size_t i = 0; i < PATH_BATCH; ++i) {
+      if (fixture == REALLOC_FAIL) {
+        if (resized[i]) return 0;
+        realloc_outcomes[backend][2]++;
+      } else {
+        if (!resized[i]) return 0;
+        if ((fixture == REALLOC_SHRINK || fixture == REALLOC_GROW) && resized[i] != target[i]) return 0;
+        if (fixture == REALLOC_MOVE && resized[i] == target[i]) return 0;
+        if (resized[i] == target[i]) realloc_outcomes[backend][0]++;
+        else realloc_outcomes[backend][1]++;
+        target[i] = resized[i];
+      }
       const size_t preserved = fixture == REALLOC_SHRINK ? 128u : 256u;
       void *original = target[i];
       for (size_t k = 0; k < preserved; ++k) if (((unsigned char *)original)[k] != 0x6d) return 0;
@@ -218,6 +280,7 @@ static int run_fixture(fixture_t fixture) {
   uint64_t all[2][PATH_SAMPLES * PATH_ROUNDS];
   size_t used[2] = {0, 0};
   memset(round_p50, 0, sizeof(round_p50));
+  memset(realloc_outcomes, 0, sizeof(realloc_outcomes));
   for (size_t round = 0; round < PATH_ROUNDS; ++round) {
     for (unsigned order = 0; order < 2; ++order) {
       backend_t backend = (backend_t)(order ^ (round & 1u));
@@ -246,8 +309,10 @@ static int run_fixture(fixture_t fixture) {
                           fixture == REALLOC_MOVE ? "realloc_move" :
                           fixture == REALLOC_FAIL ? "realloc_failure" : "malloc_64";
   const stats_t stats[2] = {memoman, tlsf};
+  double paired_median = 0.0, paired_low = 0.0, paired_high = 0.0;
+  paired_delta_summary((unsigned)fixture, &paired_median, &paired_low, &paired_high);
   for (unsigned backend = 0; backend < 2; ++backend) {
-    printf("{\"schema_version\":1,\"benchmark\":\"tlsf_path\",\"run_id\":\"%016" PRIx64 "\","
+    printf("{\"schema_version\":2,\"benchmark\":\"tlsf_path\",\"run_id\":\"%016" PRIx64 "\","
            "\"suite\":\"matched\",\"backend\":\"%s\",\"operation\":\"%s\","
            "\"sample_unit\":\"ns_per_call\",\"timing_includes_clock_overhead\":true,"
            "\"fixture_state\":\"%s\",\"pool_bytes\":%u,\"rounds\":%u,\"samples_per_round\":%u,\"batch_size\":%u,"
@@ -263,12 +328,24 @@ static int run_fixture(fixture_t fixture) {
       if (i) putchar(',');
       printf("%" PRIu64, all[backend][i]);
     }
-    printf("],\"paired_round_p50_delta_ns_tlsf_minus_memoman\":[");
+    printf("],\"realloc_outcomes\":{\"in_place\":%" PRIu64 ",\"moved\":%" PRIu64 ",\"failed\":%" PRIu64 "},"
+           "\"paired_round_p50_delta_ns_tlsf_minus_memoman\":[",
+           realloc_outcomes[backend][0],realloc_outcomes[backend][1],realloc_outcomes[backend][2]);
   for (size_t r = 0; r < PATH_ROUNDS; ++r) {
     if (r) putchar(',');
     printf("%" PRId64, (int64_t)round_p50[CONTE_TLSF][r] - (int64_t)round_p50[MEMOMAN][r]);
   }
-    puts("],\"order_alternated\":true,\"validation_each_sample\":true,"
+    printf("],\"paired_p50_delta_median_ns_tlsf_minus_memoman\":");
+#if PATH_ROUNDS >= 20
+    printf("%.1f,\"paired_p50_delta_ci95_ns_tlsf_minus_memoman\":[%.1f,%.1f],"
+           "\"paired_p50_delta_ci_method\":\"deterministic percentile bootstrap of paired round medians\","
+           "\"paired_p50_delta_ci_resamples\":20000,",
+           paired_median, paired_low, paired_high);
+#else
+    printf("null,\"paired_p50_delta_ci95_ns_tlsf_minus_memoman\":null,"
+           "\"paired_p50_delta_ci_method\":\"unavailable below 20 rounds\",");
+#endif
+    puts("\"order_alternated\":true,\"validation_each_sample\":true,"
          "\"caveat\":\"Host microbenchmark; measured latency is not hard WCET. Identical API sequences do not prove identical internal allocator paths.\"}");
   }
   return 1;
