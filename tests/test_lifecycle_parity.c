@@ -46,6 +46,11 @@ static int test_create_with_pool_smoke(void) {
   return 1;
 }
 
+static int test_create_with_pool_requires_nonnull_buffer(void) {
+  ASSERT_NULL(mm_create_with_pool(NULL, 64 * 1024));
+  return 1;
+}
+
 static int test_init_in_place_alias(void) {
   uint8_t pool[64 * 1024] __attribute__((aligned(16)));
   mm_t alloc = mm_create_with_pool(pool, sizeof(pool));
@@ -88,6 +93,7 @@ int main(void) {
   RUN_TEST(test_destroy_null_noop);
   RUN_TEST(test_create_in_place);
   RUN_TEST(test_create_with_pool_smoke);
+  RUN_TEST(test_create_with_pool_requires_nonnull_buffer);
   RUN_TEST(test_init_in_place_alias);
   RUN_TEST(test_create_requires_alignment);
   RUN_TEST(test_create_requires_minimum_size);

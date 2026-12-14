@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
-** Regression test for REVIEW.md #2: mm_memalign rounded `bytes` up before any
+** Regression test: mm_memalign rounded `bytes` up before any
 ** size guard, so SIZE_MAX wrapped to 0, a 0-byte block was carved out of the
 ** heap (it looked like an epilogue) and mm_validate failed. Every size too large
 ** to allocate must return NULL and leave the heap untouched.

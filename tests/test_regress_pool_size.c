@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
-** Regression test for REVIEW.md #1: a pool whose main block exceeds
+** Regression test: a pool whose main block exceeds
 ** mm_block_size_max() mapped to fl == FL_INDEX_COUNT and wrote past the
 ** control structure's bucket tables (segfault). Such pools must be rejected;
 ** the largest pool that fits must still work.

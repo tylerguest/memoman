@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
-** Corruption injection for mm_validate / mm_validate_pool (REVIEW.md #32).
+** Corruption injection for mm_validate / mm_validate_pool.
 ** Each case damages one invariant of a known heap, expects validation to fail,
 ** restores a snapshot and expects it to pass again. This pins what the
 ** validator must catch, so the mm_validate rewrite (#13) can be checked

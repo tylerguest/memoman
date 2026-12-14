@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
-** Regression for REVIEW.md #3: allocators must not share state. Dropping an arena without mm_destroy (stack
+** Regression: allocators must not share state. Dropping an arena without mm_destroy (stack
 ** buffers, freed heap memory) is normal TLSF use, and so is re-creating an allocator on the same arena.
 ** With the old process-wide pool registry, the first wrote into the dropped memory and the second hung
 ** every later pool lookup.

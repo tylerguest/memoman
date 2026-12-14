@@ -26,6 +26,34 @@ static int test_valid_heap() {
   return 1;
 }
 
+static int test_check_alias_return_polarity(void) {
+  mm_reset(test_heap);
+  mm_pool_t pool = mm_get_pool(test_heap);
+  ASSERT_NOT_NULL(pool);
+  ASSERT_EQ(mm_check(test_heap), 0);
+  ASSERT_EQ(mm_check_pool(pool), 0);
+
+  void* p = mm_malloc(test_heap, 64);
+  ASSERT_NOT_NULL(p);
+  pool = mm_get_pool_for_ptr(test_heap, p);
+  ASSERT_NOT_NULL(pool);
+  ASSERT_EQ(mm_check_pool(pool), 0);
+  size_t* header = (size_t*)((char*)p - sizeof(size_t));
+  size_t saved = *header;
+  *header |= TLSF_BLOCK_FREE;
+  int heap_check = mm_check(test_heap);
+  int pool_check = mm_check_pool(pool);
+
+  *header = saved;
+  ASSERT_NE(heap_check, 0);
+  ASSERT_NE(pool_check, 0);
+  ASSERT_EQ(mm_check(test_heap), 0);
+  ASSERT_EQ(mm_check_pool(pool), 0);
+  mm_free(test_heap, p);
+  ASSERT(mm_validate(test_heap));
+  return 1;
+}
+
 static int test_corrupt_alignment() {
   mm_reset(test_heap);
   /* Alloc and free to get a block in the free list */
@@ -118,6 +146,7 @@ static int test_corrupt_coalescing() {
 int main() {
   TEST_SUITE_BEGIN("Validation API");
   RUN_TEST(test_valid_heap);
+  RUN_TEST(test_check_alias_return_polarity);
   RUN_TEST(test_corrupt_alignment);
   RUN_TEST(test_corrupt_overflow);
   RUN_TEST(test_corrupt_free_list);

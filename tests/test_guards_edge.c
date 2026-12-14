@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /*
-** Every argument guard in the public entry points, at its edges (REVIEW.md
-** #32): NULL handles, zero and boundary sizes, SIZE_MAX, bad alignments,
+** Every argument guard in the public entry points, at its edges: NULL handles,
+** zero and boundary sizes, SIZE_MAX, bad alignments,
 ** misaligned and overlapping pools, more pools than the old table held. Each rejected call must
 ** return NULL/0 and leave the heap valid and its live data intact.
 */

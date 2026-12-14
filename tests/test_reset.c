@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* mm_reset (REVIEW.md #14): drops every allocation at once, leaving each pool one free block. */
+/* mm_reset drops every allocation at once, leaving each pool one free block. */
 #include "test_framework.h"
 #include "../src/memoman.h"
 
@@ -19,6 +19,7 @@ static int test_reset_frees_live_blocks(void) {
   /* Each pool is one free block again, which is exactly when mm_remove_pool accepts it. */
   ASSERT_EQ(mm_remove_pool(alloc, p2), 1);
   ASSERT_EQ(mm_remove_pool(alloc, mm_get_pool(alloc)), 1);
+  ASSERT_NULL(mm_get_pool(alloc));
   ASSERT(mm_validate(alloc));
   return 1;
 }

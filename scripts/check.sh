@@ -13,7 +13,7 @@
 #   7. packaging: `make install` into build/check, a program built against it with pkg-config, the library
 #      built by clang with -Werror, and (if clang-cl is installed) memoman.c in MSVC mode, 64- and 32-bit
 #
-# Known failures are listed in XFAIL with the REVIEW.md item that fixes them.
+# Known failures are listed in XFAIL with the regression or issue they track.
 # They are reported but don't fail the gate; one that starts passing does fail
 # it, so the list has to be updated together with the fix.
 #
@@ -107,6 +107,15 @@ compile() { # <out> <flags> <sources...>
 rm -rf "$OUT"
 mkdir -p "$OUT"
 start=$(date +%s)
+
+# 0. Memory Lab must keep its outline-based text renderer.
+echo "[ui] Memory Lab text renderer regression"
+log=$OUT/memoman_lab_text_renderer.log
+if tests/test_memoman_lab_text_renderer.sh >"$log" 2>&1; then
+  result "ui:memoman-lab-text" 0 "$log"
+else
+  result "ui:memoman-lab-text" 1 "$log"
+fi
 
 # 1. Unit tests in every configuration.
 tests=()

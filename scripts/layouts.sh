@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Configurations that `make check` and `make check-wasm` run besides the default: the unit tests and the fuzzer
-# at -O2. Layouts (REVIEW.md #20), and the portable bit scans (#10). Sourced by scripts/check.sh and wasm.sh.
+# at -O2. The matrix covers allocator layouts and portable bit scans. Sourced by scripts/check.sh and wasm.sh.
 
 LAYOUTS=()
 declare -A LAYOUT_FLAGS LAYOUT_SKIP
@@ -14,8 +14,8 @@ layout word_align "-DMEMOMAN_ALIGN=sizeof(size_t)"
 layout sl16 "-DMEMOMAN_SL_LOG2=4"
 layout portable "-DMEMOMAN_NO_BUILTINS"
 # A 64 KiB max block rejects the larger pools and requests these tests use (#37 would allow the pools).
-layout small "-DMEMOMAN_MAX_BLOCK_LOG2=16 -DMEMOMAN_SL_LOG2=4" "test_alignment test_edge_coverage
-  test_fragmentation test_guards_edge test_lifecycle test_overflow test_overheads test_pool_handles
+layout small "-DMEMOMAN_MAX_BLOCK_LOG2=16 -DMEMOMAN_SL_LOG2=4" "test_alignment
+  test_fragmentation test_guards_edge test_lifecycle test_overheads test_pool_handles
   test_pool_tracking test_realloc test_realloc_grow_inplace test_realloc_shrink_inplace
   test_regress_memalign_overflow test_smoke test_walk_validate_pool"
 

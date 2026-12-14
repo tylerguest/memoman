@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
-** Regression for REVIEW.md #6: good-fit search rounds a request up to the next size class, so a request
+** Regression: good-fit search rounds a request up to the next size class, so a request
 ** failed although a free block of exactly its size existed (confirmed: one 5168-byte free block,
 ** malloc(5168) failed). The fallback checks the head of the request's own class before giving up.
 */
