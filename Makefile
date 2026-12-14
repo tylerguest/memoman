@@ -30,7 +30,7 @@ FLAGS_STAMP = $(BIN_DIR)/.cflags
 # -MMD covers each test's own headers (test_framework.h).
 DEP_FLAGS = -MMD -MP -MT $@ -MF $@.d
 
-.PHONY: all clean debug benchmark run check check-wasm lib install raylib-bench raylib-windowed-bench raylib-simple-particles-bench raylib-arena-game raylib-room-stream-bench scene-stream-bench
+.PHONY: all clean debug test-opt run check check-wasm lib install raylib-bench raylib-windowed-bench raylib-simple-particles-bench raylib-arena-game memoman-lab memoman-lab-build memoman-lab-campaign memoman-lab-frame memoman-lab-frame-campaign memoman-lab-mcu-queue memoman-lab-mcu-queue-campaign memoman-lab-scene-stream memoman-lab-scene-campaign memoman-lab-doc-store memoman-lab-doc-store-campaign raylib-room-stream-bench scene-stream-bench
 .PHONY: extras bench bench-compare
 .PHONY: wcet wcet-compare tlsf-path-bench tlsf-bench
 .PHONY: examples $(BASELINE_EXAMPLES) $(DEMO_EXAMPLES)
@@ -57,7 +57,8 @@ $(SOAK_BIN): $(TEST_DIR)/test_soak.c $(SRC) $(LIB_HEADERS) $(FLAGS_STAMP)
 -include $(wildcard $(BIN_DIR)/*.d)
 
 clean:
-	rm -rf $(BIN_DIR) $(EXTRAS_BIN_DIR) $(EXAMPLES_BIN_DIR) build
+	rm -rf $(BIN_DIR) $(EXTRAS_BIN_DIR) $(EXAMPLES_BIN_DIR) build \
+	  bench/build-paired-ab bench/build-paired-ab-compact
 
 # Static library and install (#10); layout options go in LIB_CFLAGS, e.g.
 #   make install PREFIX=$$HOME/.local LIB_CFLAGS="-O2 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=16"
@@ -93,9 +94,9 @@ debug: CFLAGS = $(BASE_FLAGS) -g
 debug: $(TEST_BINS)
 	@echo "Built with debug symbols"
 
-benchmark: CFLAGS = $(BASE_FLAGS) -O3 -DNDEBUG
-benchmark: $(TEST_BINS)
-	@echo "Built with optimizations for benchmarking"
+test-opt: CFLAGS = $(BASE_FLAGS) -O3 -DNDEBUG
+test-opt: $(TEST_BINS)
+	@echo "Built optimized unit test binaries"
 
 extras: $(HIST_BIN) $(WCET_BIN) $(BENCH_BIN)
 
@@ -165,6 +166,64 @@ raylib-simple-particles-bench:
 # Play the small Raylib arena demo; set ALLOCATOR=system for the libc backend.
 raylib-arena-game:
 	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" ALLOCATOR="$${ALLOCATOR:-memoman}" scripts/run_raylib_arena_game.sh
+
+# Build the visual lab, its headless diagnostics and the cross-backend game-frame trace.
+memoman-lab-build:
+	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" scripts/build_memoman_lab.sh
+
+# Native visual stress lab; runs the actual C allocator in a Raylib window.
+memoman-lab:
+	@RAYLIB_DIR="$${RAYLIB_DIR:-../raylib}" scripts/run_memoman_lab.sh
+
+# Repeatable headless diagnostic runs (binary is built by `make memoman-lab`).
+memoman-lab-campaign: memoman-lab-build
+	@scripts/run_memoman_lab_campaign.py \
+	  --profiles "$${PROFILES:-0,1,2,3}" \
+	  --seeds "$${SEEDS:-0x4d454d4f,0x12345678,0x9e3779b9,0xc001d00d}" \
+	  --runs "$${RUNS:-5}" --warmups "$${WARMUPS:-1}" --steps "$${STEPS:-5000}" \
+	  --output "$${OUTPUT:-build/memoman-lab-campaign.jsonl}"
+
+# Replays a deterministic game-frame workload against all four allocators.
+memoman-lab-frame: memoman-lab-build
+	@build/memoman-lab/memoman_lab_frame_workload --seed "$${SEED:-0x2545F4914F6CDD1D}" \
+	  --backend-order "$${BACKEND_ORDER:-0}"
+
+# Repeats the deterministic game-frame trace and retains raw results for analysis.
+memoman-lab-frame-campaign: memoman-lab-build
+	@scripts/run_memoman_lab_frame_campaign.py \
+	  --seeds "$${SEEDS:-0x2545f4914f6cdd1d,0x0123456789abcdef,0x9e3779b97f4a7c15}" \
+	  --runs "$${RUNS:-10}" --warmups "$${WARMUPS:-1}" \
+	  --output "$${FRAME_OUTPUT:-build/memoman-lab-frame-campaign.jsonl}"
+
+# Small fixed-budget FIFO queue workload for embedded-style packet lifetimes.
+memoman-lab-mcu-queue: memoman-lab-build
+	@build/memoman-lab/memoman_lab_mcu_queue_workload --seed "$${SEED:-0xd1b54a32d192ed03}"
+
+memoman-lab-mcu-queue-campaign: memoman-lab-build
+	@scripts/run_memoman_lab_mcu_queue_campaign.py \
+	  --seeds "$${SEEDS:-0xd1b54a32d192ed03,0x123456789abcdef,0x9e3779b97f4a7c15}" \
+	  --runs "$${RUNS:-5}" --warmups "$${WARMUPS:-1}" \
+	  --output "$${QUEUE_OUTPUT:-build/memoman-lab-mcu-queue-campaign.jsonl}"
+
+memoman-lab-scene-stream: memoman-lab-build
+	@build/memoman-lab/memoman_lab_scene_stream_workload \
+	  --seed "$${SEED:-0x2545f4914f6cdd1d}" --backend-order "$${BACKEND_ORDER:-0}"
+
+memoman-lab-scene-campaign: memoman-lab-build
+	@scripts/run_memoman_lab_scene_campaign.py \
+	  --seeds "$${SEEDS:-0x2545f4914f6cdd1d,0x123456789abcdef,0x9e3779b97f4a7c15}" \
+	  --runs "$${RUNS:-5}" --warmups "$${WARMUPS:-1}" \
+	  --output "$${SCENE_OUTPUT:-build/memoman-lab-scene-campaign.jsonl}"
+
+memoman-lab-doc-store: memoman-lab-build
+	@build/memoman-lab/memoman_lab_doc_store_workload \
+	  --seed "$${SEED:-0xa0761d6478bd642f}" --backend-order "$${BACKEND_ORDER:-0}"
+
+memoman-lab-doc-store-campaign: memoman-lab-build
+	@scripts/run_memoman_lab_doc_store_campaign.py \
+	  --seeds "$${SEEDS:-0xa0761d6478bd642f,0x123456789abcdef,0x9e3779b97f4a7c15}" \
+	  --runs "$${RUNS:-5}" --warmups "$${WARMUPS:-1}" \
+	  --output "$${DOC_STORE_OUTPUT:-build/memoman-lab-doc-store-campaign.jsonl}"
 
 # Deterministic room/resource streaming pairs; output is suitable for the dashboard.
 raylib-room-stream-bench:
@@ -279,54 +338,6 @@ alignment-experiments: build/churn-profile $(PATH_EDGES_BIN)
 	done > build/tlsf-path-bench/alignment-matrix.txt
 	@echo "Alignment experiment results are in build/tlsf-path-bench/"
 
-.PHONY: alignment-head-ab
-alignment-head-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/alignment-head-ab" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_ALIGN32_HEAD" \
-	  bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),8)"
-
-.PHONY: fused-split-ab
-fused-split-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/fused-split-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_AB_LEGACY_ALLOC_SPLIT" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
-
-.PHONY: class-start-ab
-class-start-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/class-start-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_CLASS_START" \
-	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
-
-.PHONY: unlink-head-ab
-unlink-head-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/unlink-head-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_UNLINK_HEAD" \
-	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
-
-.PHONY: outline-unlink-ab
-outline-unlink-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/outline-unlink-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_OUTLINE_UNLINK" \
-	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
-
-.PHONY: fused-free-ab
-fused-free-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/fused-free-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_AB_LEGACY_FREE" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
-
-.PHONY: size-build-ab
-size-build-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/size-build-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -Os -flto" \
-	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
-
 .PHONY: footprint-compare
 footprint-compare:
 	@SIZE_ONLY=1 OUT="$(CURDIR)/build/footprint-compare/speed" \
@@ -335,12 +346,18 @@ footprint-compare:
 	  OUT="$(CURDIR)/build/footprint-compare/size" \
 	  BUILD_DIR="$(CURDIR)/build/footprint-compare/build-size" bench/run.sh
 
-.PHONY: lazy-bin-head-ab
-lazy-bin-head-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/lazy-bin-head-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_AB_EAGER_BIN_HEAD" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  BENCH_AB_EXTRA_MODES=tail bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+.PHONY: size-build-ab
+size-build-ab:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/size-build-ab" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -Os -flto" \
+	  BENCH_AB_EXTRA_MODES="natural tail" bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),12)"
+	@CPU= OUT="$(CURDIR)/build/size-build-ab/size-base" \
+	  BUILD_DIR="$(CURDIR)/build/size-build-ab/size-base-build" SIZE_ONLY=1 BENCH_OPT="-O2" \
+	  MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" bench/run.sh
+	@CPU= OUT="$(CURDIR)/build/size-build-ab/size-candidate" \
+	  BUILD_DIR="$(CURDIR)/build/size-build-ab/size-candidate-build" SIZE_ONLY=1 BENCH_OPT="-Os -flto" \
+	  MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" bench/run.sh
 
 .PHONY: shared-alloc-ab
 shared-alloc-ab:
@@ -348,6 +365,21 @@ shared-alloc-ab:
 	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
 	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_EXPERIMENT_SHARED_ALLOC" \
 	  BENCH_AB_EXTRA_MODES="natural tail" bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),6)"
+
+.PHONY: align32-profile-bench
+align32-profile-bench:
+	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/align32-profile-bench" \
+	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
+	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
+	  BENCH_AB_EXTRA_MODES="natural tail" bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),12)"
+	@build/align32-profile-bench/stress capacity 2000 > build/align32-profile-bench/capacity.json
+	@CPU= OUT="$(CURDIR)/build/align32-profile-bench/size" \
+	  BUILD_DIR="$(CURDIR)/build/align32-profile-bench/size-build" SIZE_ONLY=1 \
+	  MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" bench/run.sh
+	@CPU= OUT="$(CURDIR)/build/align32-profile-bench/size-oz" \
+	  BUILD_DIR="$(CURDIR)/build/align32-profile-bench/size-oz-build" SIZE_ONLY=1 \
+	  BENCH_OPT="-Oz -flto" CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
+	  MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" bench/run.sh
 
 .PHONY: tail-diagnostics
 tail-diagnostics:
@@ -368,20 +400,3 @@ capacity-diagnostics-align32:
 
 footprint-attribution: footprint-compare
 	python3 bench/footprint_attribution.py
-
-.PHONY: align32-layout-ab align32-layout-footprint
-align32-layout-ab:
-	@CPU="$(or $(CPU),2)" OUT="$(CURDIR)/build/align32-layout-ab" \
-	  MEMOMAN_BASE_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4" \
-	  MEMOMAN_NEW_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
-	  BENCH_EQUAL_TOTAL_BUDGET=1 BENCH_AB_EXTRA_MODES="natural tail" \
-	  bash bench/paired_ab.sh ../src/memoman.c ../src/memoman.c "$(or $(RUNS),8)"
-
-align32-layout-footprint:
-	@MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
-	  SIZE_ONLY=1 OUT="$(CURDIR)/build/align32-layout-ab/footprint-speed" \
-	  BUILD_DIR="$(CURDIR)/build/align32-layout-ab/build-speed" bench/run.sh
-	@MEMOMAN_CFLAGS="-DMEMOMAN_MAX_BLOCK_LOG2=17 -DMEMOMAN_SL_LOG2=4 -DMEMOMAN_ALIGN=32" \
-	  SIZE_ONLY=1 BENCH_OPT="-Oz -flto" CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
-	  OUT="$(CURDIR)/build/align32-layout-ab/footprint-size" \
-	  BUILD_DIR="$(CURDIR)/build/align32-layout-ab/build-size" bench/run.sh
