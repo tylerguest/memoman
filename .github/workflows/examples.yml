@@ -45,6 +45,11 @@ jobs:
       - name: Install gcc-multilib
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib
 
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
       - name: make check
         id: check
         continue-on-error: true
@@ -154,6 +159,8 @@ jobs:
             cp dashboard/index.html "$pages/index.html"
             mkdir -p "$pages/bench"
             cp dashboard/reference-charts.js dashboard/experiments.json "$pages/"
+            mkdir -p "$pages/vendor"
+            cp dashboard/vendor/* "$pages/vendor/"
             local file
             for file in stress_{natural,mixed,align,capacity,tail} codesize{,_wasm}; do
               jq -c 'del(.allocators[].ranges[]?.samples)' "docs/bench/$file.json" > "$pages/bench/$file.json"
@@ -225,6 +232,7 @@ jobs:
             want=7; [ "$mode" = capacity ] && want=6
             got=$(jq '.allocators | length' "build/bench-compare/stress_$mode.json")
             [ "$got" = "$want" ] || { echo "stress $mode: $got allocators, want $want"; exit 1; }
+            jq -e '.equal_total_budget == true' "build/bench-compare/stress_$mode.json" >/dev/null
           done
           test -s build/bench-compare/bench_metrics.json
           test "$(jq '.allocators | length' build/bench-compare/codesize_wasm.json)" = 6

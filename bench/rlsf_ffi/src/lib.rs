@@ -5,9 +5,12 @@
 //! 12 first-level and 16 second-level classes, 16-bit bitmaps.
 #![no_std]
 
-use core::{alloc::Layout, ffi::c_void, mem::MaybeUninit, ptr, ptr::NonNull};
+use core::{alloc::Layout, ffi::c_void, ptr, ptr::NonNull};
 use rlsf::Tlsf;
 
+#[cfg(feature = "large-pool")]
+type BenchTlsf = Tlsf<'static, u32, u16, 20, 16>;
+#[cfg(not(feature = "large-pool"))]
 type BenchTlsf = Tlsf<'static, u16, u16, 12, 16>;
 
 static mut TLSF: BenchTlsf = BenchTlsf::new();
@@ -24,8 +27,9 @@ pub extern "C" fn rlsf_bench_control_size() -> usize {
 pub unsafe extern "C" fn rlsf_bench_init(arena: *mut u8, len: usize) -> *mut c_void {
     let tlsf = &mut *ptr::addr_of_mut!(TLSF);
     *tlsf = BenchTlsf::new();
-    let block = core::slice::from_raw_parts_mut(arena.cast::<MaybeUninit<u8>>(), len);
-    let _ = tlsf.insert_free_block(block);
+    let block = ptr::slice_from_raw_parts_mut(arena, len);
+    let Some(block) = NonNull::new(block) else { return ptr::null_mut(); };
+    if tlsf.insert_free_block_ptr(block).is_none() { return ptr::null_mut(); }
     (tlsf as *mut BenchTlsf).cast()
 }
 

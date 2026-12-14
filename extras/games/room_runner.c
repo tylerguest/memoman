@@ -25,6 +25,9 @@
 #define MAX_EFFECTS 48u
 #define ROOM_COUNT 4
 #define MAX_TIMING_SAMPLES 4096u
+#define MAX_GAME_TRACE_EVENTS 512u
+#define TRACE_REPLAY_ROUNDS 64u
+#define MAX_TRACE_ALLOC_EVENTS (MAX_GAME_TRACE_EVENTS/2u)
 #define ROOM_TILE_COLUMNS 32u
 #define ROOM_TILE_ROWS 18u
 
@@ -36,8 +39,12 @@ void *raylib_test_calloc(size_t n,size_t s) {
 }
 void *raylib_test_realloc(void *p,size_t n) { return realloc(p,n); }
 void raylib_test_free(void *p) { free(p); }
+#ifdef ROOM_STREAM_HEADLESS
+/* The pinned no_std rlsf bridge is built with panic=abort and has no unwinder. */
+void rust_eh_personality(void) {}
+#endif
 
-typedef union { struct { size_t size, block_bytes; } h; max_align_t alignment; } alloc_header_t;
+typedef union { struct { size_t size, block_bytes, trace_id, alignment; } h; max_align_t alignment; } alloc_header_t;
 typedef struct { Rectangle rect; } platform_t;
 typedef enum { ROOM_ENEMY, ROOM_RELIC } room_object_type_t;
 typedef struct {
@@ -77,6 +84,12 @@ static uint64_t alloc_calls, free_calls, failures, requested_total, decoded_asse
 static uint64_t load_failures;
 static uint64_t alloc_samples[MAX_TIMING_SAMPLES], load_samples[MAX_TIMING_SAMPLES], transition_samples[MAX_TIMING_SAMPLES];
 static unsigned alloc_sample_count, load_sample_count, transition_sample_count;
+typedef struct { uint32_t operation,id; size_t bytes,alignment; } game_trace_event_t;
+enum { TRACE_ALLOC=1u, TRACE_FREE=2u };
+static game_trace_event_t game_trace[MAX_GAME_TRACE_EVENTS];
+static unsigned game_trace_count, game_trace_next_id;
+static int game_trace_capture, game_trace_overflow;
+static void game_trace_record(uint32_t operation,uint32_t id,size_t bytes);
 #endif
 static room_t current_room;
 static uint64_t killed_enemies[ROOM_COUNT][2];
@@ -102,6 +115,10 @@ static uint64_t now_ns(void) {
 static void record_sample(uint64_t *samples,unsigned *count,uint64_t value) {
   if (*count<MAX_TIMING_SAMPLES) samples[(*count)++]=value;
 }
+static void game_trace_record(uint32_t operation,uint32_t id,size_t bytes) {
+  if (game_trace_count>=MAX_GAME_TRACE_EVENTS) { game_trace_overflow=1; return; }
+  game_trace[game_trace_count++]=(game_trace_event_t){operation,id,bytes,_Alignof(max_align_t)};
+}
 #endif
 
 static void *game_alloc(size_t bytes) {
@@ -113,20 +130,34 @@ static void *game_alloc(size_t bytes) {
 #endif
   alloc_header_t *h;
 #ifdef ROOM_STREAM_HEADLESS
-  h=room_allocator_alloc(sizeof(*h)+bytes);
+  h=room_allocator_alloc_aligned(sizeof(*h)+bytes,_Alignof(max_align_t));
 #else
-  h=use_memoman?mm_malloc(game_mm,sizeof(*h)+bytes):malloc(sizeof(*h)+bytes);
+  h=use_memoman?mm_memalign(game_mm,_Alignof(max_align_t),sizeof(*h)+bytes):malloc(sizeof(*h)+bytes);
 #endif
 #ifdef ROOM_STREAM_HEADLESS
   if (benchmark_mode) record_sample(alloc_samples,&alloc_sample_count,now_ns()-t0);
 #endif
   if (!h) { failures++; return NULL; }
+  if ((uintptr_t)h%_Alignof(max_align_t)) {
+#ifdef ROOM_STREAM_HEADLESS
+  room_allocator_free_aligned(h,h->h.alignment);
+#else
+    if (use_memoman) mm_free(game_mm,h); else free(h);
+#endif
+    failures++;
+    return NULL;
+  }
   h->h.size=bytes;
+  h->h.alignment=_Alignof(max_align_t);
   h->h.block_bytes=
 #ifdef ROOM_STREAM_HEADLESS
     room_allocator_block_size(h);
 #else
     use_memoman?mm_block_size(h)+mm_alloc_overhead():0;
+#endif
+#ifdef ROOM_STREAM_HEADLESS
+  h->h.trace_id=game_trace_next_id++;
+  if (game_trace_capture) game_trace_record(TRACE_ALLOC,(uint32_t)h->h.trace_id,bytes);
 #endif
   requested_total+=(uint64_t)bytes;
   live_bytes+=bytes;
@@ -138,6 +169,9 @@ static void *game_alloc(size_t bytes) {
 static void game_free(void *ptr) {
   if (!ptr) return;
   alloc_header_t *h=(alloc_header_t *)ptr-1;
+#ifdef ROOM_STREAM_HEADLESS
+  if (game_trace_capture) game_trace_record(TRACE_FREE,(uint32_t)h->h.trace_id,h->h.size);
+#endif
   if (live_bytes>=h->h.size) live_bytes-=h->h.size;
   if (live_block_bytes>=h->h.block_bytes) live_block_bytes-=h->h.block_bytes;
   free_calls++;
@@ -145,7 +179,7 @@ static void game_free(void *ptr) {
   uint64_t t0=benchmark_mode?now_ns():0;
 #endif
 #ifdef ROOM_STREAM_HEADLESS
-  room_allocator_free(h);
+  room_allocator_free_aligned(h,h->h.alignment);
 #else
   if (use_memoman) mm_free(game_mm,h); else free(h);
 #endif
@@ -480,10 +514,24 @@ typedef struct {
   uint64_t peak_requested,peak_used_blocks,decoded_asset_total;
   uint64_t load_p50,load_p95,load_p99,transition_p50,transition_p95,transition_p99;
   uint64_t allocator_p50,allocator_p95,allocator_p99;
+  uint64_t allocator_sample_count;
   uint64_t control_bytes,free_bytes,capacity_bytes,oom_count,peak_request_size;
-  unsigned transitions,room_visits,revisits,blocked_gates,validation_ok,route_completed;
+  unsigned transitions,room_visits,revisits,blocked_gates,validation_available,validation_ok,route_completed;
   size_t final_live;
 } benchmark_result_t;
+typedef struct {
+  const char *name;
+  const int *route;
+  unsigned route_steps,expected_transitions;
+} route_scenario_t;
+static const int campaign_route[]={1,2,-3,1,2,3,2,1,0,1,2,3,2,1,0};
+static const int backtrack_route[]={1,2,-3,1,0,1,0,1,2,3,2,3,2,3,2,1,2,3,2,1,0};
+static const int large_asset_route[]={1,2,-3,1,2,3,2,3,2,3,2,3,2,1,0};
+static const route_scenario_t route_scenarios[]={
+  {"campaign",campaign_route,sizeof(campaign_route)/sizeof(campaign_route[0]),14},
+  {"backtrack",backtrack_route,sizeof(backtrack_route)/sizeof(backtrack_route[0]),20},
+  {"large_asset_churn",large_asset_route,sizeof(large_asset_route)/sizeof(large_asset_route[0]),14}
+};
 
 static int compare_u64(const void *a,const void *b) {
   uint64_t x=*(const uint64_t *)a,y=*(const uint64_t *)b;
@@ -496,9 +544,35 @@ static uint64_t sample_percentile(uint64_t *values,unsigned count,unsigned pct) 
   if (!index) index=1;
   return values[index-1u];
 }
+static uint64_t trace_percentile(uint64_t *values,unsigned count,unsigned percentile,unsigned scale) {
+  if (!count) return 0;
+  qsort(values,count,sizeof(*values),compare_u64);
+  unsigned index=(count*percentile+scale-1u)/scale;
+  if (!index) index=1;
+  if (index>count) index=count;
+  return values[index-1u];
+}
+static uint64_t measure_timer_pair_overhead(void) {
+  uint64_t samples[256];
+  for (unsigned i=0;i<256;i++) { uint64_t start=now_ns(); samples[i]=now_ns()-start; }
+  return trace_percentile(samples,256,50,100);
+}
+static uint64_t timer_resolution_ns(void) {
+  struct timespec resolution={0,0};
+  if (clock_getres(CLOCK_MONOTONIC,&resolution)!=0) return 0;
+  return (uint64_t)resolution.tv_sec*1000000000ull+(uint64_t)resolution.tv_nsec;
+}
 static uint64_t hash_data(uint64_t hash,const void *data,size_t n) {
   const unsigned char *p=(const unsigned char *)data;
   for (size_t i=0;i<n;i++) hash=(hash^p[i])*1099511628211ull;
+  return hash;
+}
+static uint64_t hash_trace_u64_le(uint64_t hash,uint64_t value) {
+  for (unsigned i=0;i<8;i++) {
+    unsigned char byte=(unsigned char)(value&0xffu);
+    hash=(hash^byte)*1099511628211ull;
+    value>>=8;
+  }
   return hash;
 }
 static void finish_room_visit(room_t *room,unsigned visits[ROOM_COUNT],uint64_t *hash,int *ok) {
@@ -542,26 +616,27 @@ static void reset_backend(room_allocator_t backend) {
 #endif
   has_relic=0; current_room=(room_t){0};
   game_mm=NULL;
+  game_trace_next_id=0;
   memset(allocator_arena,0,sizeof(allocator_arena));
   room_allocator_init(backend,allocator_arena,sizeof(allocator_arena));
 }
-static int run_backend_benchmark(room_allocator_t backend,benchmark_result_t *out) {
+static int run_backend_benchmark(room_allocator_t backend,const route_scenario_t *scenario,benchmark_result_t *out) {
   reset_backend(backend);
-  if (!room_allocator_validate()) return 0;
+  out->validation_available=room_allocator_validation_available();
+  if (out->validation_available&&!room_allocator_validate()) return 0;
   benchmark_mode=1;
   unsigned visits[ROOM_COUNT]={0};
   uint64_t hash=1469598103934665603ull;
   int ok=1;
-  static const int route[]={1,2,-3,1,2,3,2,1,0,1,2,3,2,1,0};
 
   uint64_t start=now_ns();
   if (!load_room(0,&current_room)) { load_failures++; ok=0; }
   record_sample(load_samples,&load_sample_count,now_ns()-start);
   if (ok) finish_room_visit(&current_room,visits,&hash,&ok);
-  if (!room_allocator_validate()) ok=0;
+  if (out->validation_available&&!room_allocator_validate()) ok=0;
 
-  for (unsigned step=0;ok&&step<sizeof(route)/sizeof(route[0]);step++) {
-    int target=route[step];
+  for (unsigned step=0;ok&&step<scenario->route_steps;step++) {
+    int target=scenario->route[step];
     if (target==-3) {
       if (current_room.id!=2||!current_room.relic_gate||has_relic) ok=0;
       else { out->blocked_gates++; hash=hash_data(hash,&target,sizeof(target)); }
@@ -576,7 +651,7 @@ static int run_backend_benchmark(room_allocator_t backend,benchmark_result_t *ou
     uint64_t load_ns=now_ns()-start;
     record_sample(load_samples,&load_sample_count,load_ns);
     if (!loaded) { load_failures++; ok=0; break; }
-    if (!room_allocator_validate()) ok=0;
+    if (out->validation_available&&!room_allocator_validate()) ok=0;
     if (target==1&&visits[1]>=1&&!has_relic) {
       for (unsigned i=0;i<incoming.object_count;i++)
         if (incoming.objects[i].type==ROOM_RELIC) {
@@ -592,13 +667,13 @@ static int run_backend_benchmark(room_allocator_t backend,benchmark_result_t *ou
     destroy_room(&previous);
     record_sample(transition_samples,&transition_sample_count,load_ns+now_ns()-unload_start);
     out->transitions++;
-    if (!room_allocator_validate()) ok=0;
+    if (out->validation_available&&!room_allocator_validate()) ok=0;
   }
   for (unsigned i=0;i<ROOM_COUNT;i++) {
     out->room_visits+=visits[i];
     if (visits[i]>1) out->revisits+=visits[i]-1;
   }
-  out->route_completed=ok&&out->transitions==14;
+  out->route_completed=ok&&out->transitions==scenario->expected_transitions;
   out->fingerprint=hash;
   out->alloc_calls=alloc_calls;
   out->failures=failures; out->load_failures=load_failures;
@@ -607,7 +682,7 @@ static int run_backend_benchmark(room_allocator_t backend,benchmark_result_t *ou
   destroy_room(&current_room);
   out->free_calls=free_calls;
   out->final_live=live_bytes;
-  out->validation_ok=room_allocator_validate();
+  out->validation_ok=out->validation_available?room_allocator_validate():0;
   if (backend!=ROOM_ALLOC_LIBC) {
     out->control_bytes=room_allocator_control_bytes();
     out->capacity_bytes=room_allocator_capacity_bytes();
@@ -623,13 +698,16 @@ static int run_backend_benchmark(room_allocator_t backend,benchmark_result_t *ou
   out->transition_p95=sample_percentile(transition_samples,transition_sample_count,95);
   out->transition_p99=sample_percentile(transition_samples,transition_sample_count,99);
   out->allocator_p50=sample_percentile(alloc_samples,alloc_sample_count,50);
+  out->allocator_sample_count=alloc_sample_count;
   out->allocator_p95=sample_percentile(alloc_samples,alloc_sample_count,95);
   out->allocator_p99=sample_percentile(alloc_samples,alloc_sample_count,99);
   benchmark_mode=0;
   room_allocator_destroy(); game_mm=NULL;
-  return ok&&out->failures==0&&out->load_failures==0&&out->final_live==0&&out->validation_ok;
+  return ok&&out->failures==0&&out->load_failures==0&&out->final_live==0&&
+    (!out->validation_available||out->validation_ok);
 }
 static void print_backend_result(const benchmark_result_t *r,room_allocator_t backend) {
+  const char *validation=r->validation_available?(r->validation_ok?"true":"false"):"null";
   printf("{\"allocator_version\":\"%s\",\"alloc_calls\":%llu,\"free_calls\":%llu,\"failures\":%llu,\"load_failures\":%llu,"
     "\"requested_total_bytes\":%llu,\"peak_live_requested_bytes\":%llu,"
     "\"peak_used_block_bytes\":",
@@ -637,32 +715,297 @@ static void print_backend_result(const benchmark_result_t *r,room_allocator_t ba
     (unsigned long long)r->failures,(unsigned long long)r->load_failures,
     (unsigned long long)r->requested_total,
     (unsigned long long)r->peak_requested);
-  if (backend!=ROOM_ALLOC_LIBC) printf("%llu",(unsigned long long)r->peak_used_blocks); else printf("null");
+  if (backend!=ROOM_ALLOC_LIBC&&backend!=ROOM_ALLOC_RLSF) printf("%llu",(unsigned long long)r->peak_used_blocks); else printf("null");
   printf(",\"final_live_bytes\":%zu,\"control_bytes\":",r->final_live);
   if (backend!=ROOM_ALLOC_LIBC) printf("%llu",(unsigned long long)r->control_bytes); else printf("null");
   printf(",\"usable_capacity_bytes\":");
-  if (backend!=ROOM_ALLOC_LIBC) printf("%llu",(unsigned long long)r->capacity_bytes); else printf("null");
+  if (backend!=ROOM_ALLOC_LIBC&&backend!=ROOM_ALLOC_RLSF) printf("%llu",(unsigned long long)r->capacity_bytes); else printf("null");
   printf(",\"final_free_bytes\":");
-  if (backend!=ROOM_ALLOC_LIBC) printf("%llu",(unsigned long long)r->free_bytes); else printf("null");
+  if (backend!=ROOM_ALLOC_LIBC&&backend!=ROOM_ALLOC_RLSF&&backend!=ROOM_ALLOC_O1HEAP) printf("%llu",(unsigned long long)r->free_bytes); else printf("null");
   printf(",\"oom_count\":%llu,\"peak_request_size_bytes\":%llu,\"route_completed\":%s,\"decoded_asset_total_bytes\":%llu,\"fingerprint\":\"%016llx\",\"validation_ok\":%s,"
     "\"load_time_ns\":{\"p50\":%llu,\"p95\":%llu,\"p99\":%llu},"
     "\"transition_time_ns\":{\"p50\":%llu,\"p95\":%llu,\"p99\":%llu},"
+    "\"allocator_call_sample_count\":%llu,\"allocator_call_p999_supported\":false,"
     "\"allocator_call_ns\":{\"p50\":%llu,\"p95\":%llu,\"p99\":%llu}}",
     (unsigned long long)r->oom_count,(unsigned long long)r->peak_request_size,r->route_completed?"true":"false",
     (unsigned long long)r->decoded_asset_total,(unsigned long long)r->fingerprint,
-    r->validation_ok?"true":"false",
+    validation,
     (unsigned long long)r->load_p50,(unsigned long long)r->load_p95,(unsigned long long)r->load_p99,
     (unsigned long long)r->transition_p50,(unsigned long long)r->transition_p95,(unsigned long long)r->transition_p99,
+    (unsigned long long)r->allocator_sample_count,
     (unsigned long long)r->allocator_p50,(unsigned long long)r->allocator_p95,(unsigned long long)r->allocator_p99);
 }
-static int run_paired_benchmark(unsigned start_index) {
+typedef struct {
+  uint64_t alloc_calls,free_calls,failures,requested_total,peak_requested,peak_blocks;
+  uint64_t trace_fingerprint;
+  uint64_t alloc_p50,alloc_p95,alloc_p99,alloc_p999,alloc_max;
+  uint64_t free_p50,free_p95,free_p99,free_p999,free_max;
+  uint64_t control_bytes,capacity_bytes,free_bytes,oom_count;
+  size_t final_live;
+  size_t failure_bytes,failure_alignment,failure_live,failure_free_bytes;
+  uint32_t failure_id,failure_operation;
+  unsigned failure_present,failure_round,failure_free_bytes_available;
+  size_t failure_event;
+  const char *failure_class;
+  unsigned route_completed,validation_available,validation_ok,alloc_sample_count,free_sample_count;
+} trace_replay_result_t;
+static void trace_record_failure(trace_replay_result_t *out,unsigned round,size_t event_index,
+    const game_trace_event_t *event,const char *failure_class,size_t live) {
+  if (out->failure_present) return;
+  out->failure_present=1;
+  out->failure_round=round;
+  out->failure_event=event_index;
+  out->failure_id=event?event->id:0;
+  out->failure_operation=event?event->operation:0;
+  out->failure_bytes=event?event->bytes:0;
+  out->failure_alignment=event?event->alignment:0;
+  out->failure_class=failure_class;
+  out->failure_live=live;
+  if (out->failure_free_bytes_available) out->failure_free_bytes=room_allocator_free_bytes();
+}
+static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result_t *out) {
+  enum { MAX_TRACE_ALLOCS=MAX_GAME_TRACE_EVENTS };
+  void *pointers[MAX_TRACE_ALLOCS]={0};
+  size_t sizes[MAX_TRACE_ALLOCS]={0},blocks[MAX_TRACE_ALLOCS]={0};
+  static uint64_t alloc_times[MAX_TRACE_ALLOC_EVENTS*TRACE_REPLAY_ROUNDS];
+  static uint64_t free_times[MAX_TRACE_ALLOC_EVENTS*TRACE_REPLAY_ROUNDS];
+  unsigned alloc_samples_count=0,free_samples_count=0;
+  unsigned expected_allocs=0,expected_frees=0;
+  int all_rounds_ok=1;
+  for (unsigned i=0;i<game_trace_count;i++) {
+    if (game_trace[i].operation==TRACE_ALLOC) expected_allocs++;
+    else if (game_trace[i].operation==TRACE_FREE) expected_frees++;
+    else {
+      trace_record_failure(out,0,i,&game_trace[i],"unknown_operation",0);
+      all_rounds_ok=0;
+    }
+  }
+  if (!expected_allocs) {
+    trace_record_failure(out,0,SIZE_MAX,NULL,"empty_trace",0);
+    all_rounds_ok=0;
+  } else if (expected_allocs!=expected_frees) {
+    const size_t last=game_trace_count?game_trace_count-1u:SIZE_MAX;
+    trace_record_failure(out,0,last,last!=SIZE_MAX?&game_trace[last]:NULL,"unbalanced_trace_counts",0);
+    all_rounds_ok=0;
+  }
+  if (game_trace_overflow) {
+    trace_record_failure(out,0,SIZE_MAX,NULL,"trace_overflow",0);
+    all_rounds_ok=0;
+  }
+  if (!all_rounds_ok) return 0;
+  room_allocator_init(backend,allocator_arena,sizeof(allocator_arena));
+  out->validation_available=room_allocator_validation_available();
+  out->failure_free_bytes_available=backend==ROOM_ALLOC_MEMOMAN||backend==ROOM_ALLOC_TLSF;
+  room_allocator_destroy();
+  for (unsigned round=0;round<TRACE_REPLAY_ROUNDS;round++) {
+    memset(allocator_arena,0,sizeof(allocator_arena));
+    memset(pointers,0,sizeof(pointers));
+    memset(sizes,0,sizeof(sizes)); memset(blocks,0,sizeof(blocks));
+    room_allocator_init(backend,allocator_arena,sizeof(allocator_arena));
+    out->failure_free_bytes_available=backend==ROOM_ALLOC_MEMOMAN||backend==ROOM_ALLOC_TLSF;
+    if (out->validation_available&&!room_allocator_validate()) {
+      trace_record_failure(out,round,SIZE_MAX,NULL,"invariant_failed",0);
+      all_rounds_ok=0; room_allocator_destroy(); break;
+    }
+    if (!round) {
+      out->control_bytes=room_allocator_control_bytes();
+      out->capacity_bytes=room_allocator_capacity_bytes();
+    }
+    size_t live=0,live_blocks=0;
+    int round_ok=1;
+    for (unsigned i=0;i<game_trace_count;i++) {
+      const game_trace_event_t *event=&game_trace[i];
+      if (event->id>=MAX_TRACE_ALLOCS) {
+        trace_record_failure(out,round,i,event,"bad_id",live); round_ok=0; break;
+      }
+      if (event->operation==TRACE_ALLOC) {
+        if (pointers[event->id]) {
+          trace_record_failure(out,round,i,event,"allocation_lifecycle",live); round_ok=0; break;
+        }
+        if (event->bytes>SIZE_MAX-sizeof(alloc_header_t)) {
+          trace_record_failure(out,round,i,event,"size_overflow",live); round_ok=0; break;
+        }
+        uint64_t t0=now_ns();
+        void *ptr=room_allocator_alloc_aligned(sizeof(alloc_header_t)+event->bytes,event->alignment);
+        uint64_t elapsed=now_ns()-t0;
+        if (alloc_samples_count<MAX_GAME_TRACE_EVENTS*TRACE_REPLAY_ROUNDS)
+          alloc_times[alloc_samples_count++]=elapsed;
+        out->alloc_calls++;
+        if (!ptr || (uintptr_t)ptr%event->alignment) {
+          if (ptr) room_allocator_free_aligned(ptr,event->alignment);
+          out->failures++;
+          trace_record_failure(out,round,i,event,ptr?"misaligned_result":"allocation_failed",live);
+          round_ok=0; break;
+        }
+        pointers[event->id]=ptr; sizes[event->id]=event->bytes;
+        blocks[event->id]=room_allocator_block_size(ptr);
+        live+=event->bytes; live_blocks+=blocks[event->id];
+        out->requested_total+=event->bytes;
+        if (live>out->peak_requested) out->peak_requested=live;
+        if (live_blocks>out->peak_blocks) out->peak_blocks=live_blocks;
+        size_t backend_peak=room_allocator_peak_used_bytes();
+        if (backend_peak>out->peak_blocks) out->peak_blocks=backend_peak;
+      } else if (event->operation==TRACE_FREE) {
+        if (!pointers[event->id]) {
+          trace_record_failure(out,round,i,event,"allocation_lifecycle",live); round_ok=0; break;
+        }
+        uint64_t t0=now_ns();
+        room_allocator_free_aligned(pointers[event->id],event->alignment);
+        uint64_t elapsed=now_ns()-t0;
+        if (free_samples_count<MAX_GAME_TRACE_EVENTS*TRACE_REPLAY_ROUNDS)
+          free_times[free_samples_count++]=elapsed;
+        out->free_calls++;
+        live-=sizes[event->id]; live_blocks-=blocks[event->id];
+        pointers[event->id]=NULL; sizes[event->id]=blocks[event->id]=0;
+      } else {
+        trace_record_failure(out,round,i,event,"unknown_operation",live); round_ok=0; break;
+      }
+    }
+    for (unsigned i=0;i<MAX_TRACE_ALLOCS;i++) if (pointers[i]) {
+      room_allocator_free_aligned(pointers[i],_Alignof(max_align_t));
+      pointers[i]=NULL;
+      trace_record_failure(out,round,game_trace_count,NULL,"live_allocation_leak",live);
+      round_ok=0;
+    }
+    out->final_live=live;
+    out->free_bytes=room_allocator_free_bytes();
+    out->oom_count+=room_allocator_oom_count();
+    out->validation_ok=out->validation_available?room_allocator_validate():0;
+    if (out->validation_available&&!out->validation_ok) {
+      trace_record_failure(out,round,game_trace_count,NULL,"invariant_failed",live); round_ok=0;
+    }
+    if (live!=0) { trace_record_failure(out,round,game_trace_count,NULL,"live_bytes_nonzero",live); round_ok=0; }
+    if (backend!=ROOM_ALLOC_LIBC&&backend!=ROOM_ALLOC_RLSF&&backend!=ROOM_ALLOC_O1HEAP&&out->free_bytes!=out->capacity_bytes) {
+      trace_record_failure(out,round,game_trace_count,NULL,"free_capacity_mismatch",live); round_ok=0;
+    }
+    room_allocator_destroy();
+    if (!round_ok) { all_rounds_ok=0; break; }
+  }
+  out->alloc_p50=trace_percentile(alloc_times,alloc_samples_count,50,100);
+  out->alloc_sample_count=alloc_samples_count;
+  out->alloc_p95=trace_percentile(alloc_times,alloc_samples_count,95,100);
+  out->alloc_p99=trace_percentile(alloc_times,alloc_samples_count,99,100);
+  out->alloc_p999=trace_percentile(alloc_times,alloc_samples_count,999,1000);
+  out->alloc_max=trace_percentile(alloc_times,alloc_samples_count,100,100);
+  out->free_p50=trace_percentile(free_times,free_samples_count,50,100);
+  out->free_sample_count=free_samples_count;
+  out->free_p95=trace_percentile(free_times,free_samples_count,95,100);
+  out->free_p99=trace_percentile(free_times,free_samples_count,99,100);
+  out->free_p999=trace_percentile(free_times,free_samples_count,999,1000);
+  out->free_max=trace_percentile(free_times,free_samples_count,100,100);
+  out->route_completed=all_rounds_ok&&
+    alloc_samples_count==expected_allocs*TRACE_REPLAY_ROUNDS&&
+    free_samples_count==expected_frees*TRACE_REPLAY_ROUNDS;
+  return out->route_completed&&out->failures==0&&out->alloc_calls==out->free_calls&&
+    (!out->validation_available||out->validation_ok);
+}
+static void print_trace_result(const trace_replay_result_t *r,room_allocator_t backend) {
+  const char *validation=r->validation_available?(r->validation_ok?"true":"false"):"null";
+  printf("{\"allocator_version\":\"%s\",\"alloc_calls\":%llu,\"free_calls\":%llu,\"failures\":%llu,"
+    "\"requested_total_bytes\":%llu,\"peak_live_requested_bytes\":%llu,\"peak_used_block_bytes\":",
+    room_allocator_version(backend),(unsigned long long)r->alloc_calls,(unsigned long long)r->free_calls,
+    (unsigned long long)r->failures,(unsigned long long)r->requested_total,(unsigned long long)r->peak_requested);
+  if (backend==ROOM_ALLOC_LIBC||backend==ROOM_ALLOC_RLSF) printf("null"); else printf("%llu",(unsigned long long)r->peak_blocks);
+  printf(",\"control_bytes\":");
+  if (backend==ROOM_ALLOC_LIBC) printf("null"); else printf("%llu",(unsigned long long)r->control_bytes);
+  printf(",\"usable_capacity_bytes\":");
+  if (backend==ROOM_ALLOC_LIBC||backend==ROOM_ALLOC_RLSF) printf("null"); else printf("%llu",(unsigned long long)r->capacity_bytes);
+  printf(",\"final_free_bytes\":");
+  if (backend==ROOM_ALLOC_LIBC||backend==ROOM_ALLOC_RLSF||backend==ROOM_ALLOC_O1HEAP) printf("null"); else printf("%llu",(unsigned long long)r->free_bytes);
+  printf(",\"oom_count\":%llu,\"final_live_bytes\":%zu,\"route_completed\":%s,\"validation_ok\":%s,\"diagnostic_schema_version\":1,\"first_failure\":",
+    (unsigned long long)r->oom_count,r->final_live,r->route_completed?"true":"false",validation);
+  if (!r->failure_present) printf("null");
+  else {
+    const char *operation=r->failure_operation==TRACE_ALLOC?"alloc":r->failure_operation==TRACE_FREE?"free":"unknown";
+    printf("{\"trace_fingerprint\":\"%016llx\",\"class\":\"%s\",\"round\":%u,\"event_index\":",
+      (unsigned long long)r->trace_fingerprint,r->failure_class,r->failure_round);
+    if (r->failure_event==SIZE_MAX) printf("null"); else printf("%zu",r->failure_event);
+    printf(",\"allocation_id\":%u,\"operation\":\"%s\",\"requested_bytes\":%zu,\"alignment\":%zu,\"live_requested_bytes\":%zu,\"free_bytes\":",
+      r->failure_id,operation,r->failure_bytes,r->failure_alignment,r->failure_live);
+    if (r->failure_free_bytes_available) printf("%zu",r->failure_free_bytes); else printf("null");
+    printf(",\"largest_free_block_bytes\":null}");
+  }
+  printf(",\"allocation_sample_count\":%u,\"free_sample_count\":%u,\"p999_supported\":%s,"
+    "\"allocation_time_ns\":{\"p50\":%llu,\"p95\":%llu,\"p99\":%llu,\"p999\":%llu,\"max\":%llu},"
+    "\"free_time_ns\":{\"p50\":%llu,\"p95\":%llu,\"p99\":%llu,\"p999\":%llu,\"max\":%llu}}",
+    r->alloc_sample_count,r->free_sample_count,(r->alloc_sample_count>=10000&&r->free_sample_count>=10000)?"true":"false",
+    (unsigned long long)r->alloc_p50,(unsigned long long)r->alloc_p95,(unsigned long long)r->alloc_p99,
+    (unsigned long long)r->alloc_p999,(unsigned long long)r->alloc_max,
+    (unsigned long long)r->free_p50,(unsigned long long)r->free_p95,(unsigned long long)r->free_p99,
+    (unsigned long long)r->free_p999,(unsigned long long)r->free_max);
+}
+static int export_game_trace(const char *path,const route_scenario_t *scenario,
+    unsigned alloc_events,unsigned free_events,uint64_t fingerprint,int capture_ok) {
+  if (!path||!*path) return 1;
+  size_t path_length=strlen(path);
+  if (path_length>SIZE_MAX-5u) { fprintf(stderr,"trace export path is too long\n"); return 0; }
+  char *temporary_path=(char *)malloc(path_length+5u);
+  if (!temporary_path) { fprintf(stderr,"cannot allocate trace export path\n"); return 0; }
+  memcpy(temporary_path,path,path_length);
+  memcpy(temporary_path+path_length,".tmp",5u);
+  FILE *f=fopen(temporary_path,"w");
+  if (!f) {
+    fprintf(stderr,"cannot open trace export '%s'\n",temporary_path);
+    free(temporary_path);
+    return 0;
+  }
+  int complete=capture_ok&&!game_trace_overflow&&alloc_events==free_events&&alloc_events>0;
+  int ok=fprintf(f,"{\"record_type\":\"header\",\"schema\":\"memoman.game-allocation-trace\","
+    "\"schema_version\":2,\"fingerprint_format\":\"fnv1a64-canonical-u64le-fields\","
+    "\"scenario\":\"%s\",\"source\":\"raylib_room_stream.game_alloc\","
+    "\"requested_size_semantics\":\"bytes requested by game_alloc; allocator header excluded\","
+    "\"alignment_semantics\":\"guaranteed natural alignment of game_alloc result\","
+    "\"alignment_bytes\":%zu,\"event_count\":%u,\"alloc_events\":%u,\"free_events\":%u,"
+    "\"fingerprint\":\"%016llx\",\"complete\":%s,\"overflow\":%s}\n",
+    scenario->name,(size_t)_Alignof(max_align_t),game_trace_count,alloc_events,free_events,
+    (unsigned long long)fingerprint,complete?"true":"false",game_trace_overflow?"true":"false")>=0;
+  for (unsigned i=0;ok&&i<game_trace_count;i++) {
+    const game_trace_event_t *event=&game_trace[i];
+    const char *operation=event->operation==TRACE_ALLOC?"alloc":event->operation==TRACE_FREE?"free":"unknown";
+    ok=fprintf(f,"{\"record_type\":\"event\",\"sequence\":%u,\"operation\":\"%s\","
+      "\"allocation_id\":%u,\"requested_bytes\":%zu,\"alignment_bytes\":%zu}\n",
+      i,operation,event->id,event->bytes,event->alignment)>=0;
+  }
+  if (fclose(f)!=0) ok=0;
+  if (ok&&rename(temporary_path,path)!=0) ok=0;
+  if (!ok) {
+    fprintf(stderr,"failed while writing trace export '%s'\n",path);
+    remove(temporary_path);
+  }
+  free(temporary_path);
+  return ok;
+}
+static int run_paired_benchmark(unsigned start_index,const route_scenario_t *scenario,const char *trace_export) {
   SetTraceLogLevel(LOG_NONE);
-  const room_allocator_t order[]={ROOM_ALLOC_LIBC,ROOM_ALLOC_MEMOMAN,ROOM_ALLOC_TLSF,ROOM_ALLOC_O1HEAP};
-  benchmark_result_t results[4]={{0}}; int backend_ok[4]={0};
-  for(unsigned i=0;i<4;i++) backend_ok[i]=run_backend_benchmark(order[(start_index+i)%4],&results[(start_index+i)%4]);
+  const room_allocator_t order[]={ROOM_ALLOC_LIBC,ROOM_ALLOC_MEMOMAN,ROOM_ALLOC_TLSF,ROOM_ALLOC_RLSF,ROOM_ALLOC_O1HEAP};
+  benchmark_result_t results[ROOM_ALLOC_COUNT]={{0}}; int backend_ok[ROOM_ALLOC_COUNT]={0};
+  trace_replay_result_t trace_results[ROOM_ALLOC_COUNT]={{0}}; int trace_backend_ok[ROOM_ALLOC_COUNT]={0};
+  uint64_t timer_pair_overhead=measure_timer_pair_overhead();
+  game_trace_count=0; game_trace_overflow=0; game_trace_next_id=0; game_trace_capture=1;
+  benchmark_result_t captured={0};
+  int capture_ok=run_backend_benchmark(ROOM_ALLOC_LIBC,scenario,&captured);
+  game_trace_capture=0;
+  unsigned trace_alloc_events=0,trace_free_events=0;
+  uint64_t trace_hash=1469598103934665603ull;
+  for (unsigned i=0;i<game_trace_count;i++) {
+    game_trace_event_t *event=&game_trace[i];
+    trace_hash=hash_trace_u64_le(trace_hash,(uint64_t)event->operation);
+    trace_hash=hash_trace_u64_le(trace_hash,(uint64_t)event->id);
+    trace_hash=hash_trace_u64_le(trace_hash,(uint64_t)event->bytes);
+    trace_hash=hash_trace_u64_le(trace_hash,(uint64_t)event->alignment);
+    if(event->operation==TRACE_ALLOC) trace_alloc_events++;
+    else if(event->operation==TRACE_FREE) trace_free_events++;
+  }
+  int trace_export_ok=export_game_trace(trace_export,scenario,trace_alloc_events,trace_free_events,trace_hash,capture_ok);
+  for(unsigned i=0;i<ROOM_ALLOC_COUNT;i++) backend_ok[i]=run_backend_benchmark(order[(start_index+i)%ROOM_ALLOC_COUNT],scenario,&results[(start_index+i)%ROOM_ALLOC_COUNT]);
+  for(unsigned i=0;i<ROOM_ALLOC_COUNT;i++) {
+    room_allocator_t backend=order[(start_index+i)%ROOM_ALLOC_COUNT];
+    trace_backend_ok[backend]=run_trace_replay_backend(backend,&trace_results[backend]);
+    trace_results[backend].trace_fingerprint=trace_hash;
+  }
   benchmark_result_t *baseline=&results[ROOM_ALLOC_LIBC];
   int same=1;
-  for(unsigned i=1;i<4;i++) {
+  for(unsigned i=1;i<ROOM_ALLOC_COUNT;i++) {
     benchmark_result_t *r=&results[i];
     same=same&&baseline->fingerprint==r->fingerprint&&baseline->alloc_calls==r->alloc_calls&&
       baseline->free_calls==r->free_calls&&baseline->decoded_asset_total==r->decoded_asset_total&&
@@ -670,17 +1013,37 @@ static int run_paired_benchmark(unsigned start_index) {
       baseline->transitions==r->transitions&&baseline->room_visits==r->room_visits&&
       baseline->revisits==r->revisits&&baseline->blocked_gates==r->blocked_gates;
   }
-  int all_ok=same&&baseline->blocked_gates==1&&baseline->revisits>0;
-  for(unsigned i=0;i<4;i++) all_ok=all_ok&&backend_ok[i]&&results[i].blocked_gates==1&&results[i].revisits>0;
-  printf("{\"example\":\"raylib_room_stream\",\"arena_bytes\":%u,\"route_transitions\":%u,"
+  int all_ok=same&&baseline->blocked_gates==1&&baseline->revisits>0&&
+    baseline->transitions==scenario->expected_transitions;
+  for(unsigned i=0;i<ROOM_ALLOC_COUNT;i++) all_ok=all_ok&&backend_ok[i]&&results[i].blocked_gates==1&&
+    results[i].revisits>0&&results[i].transitions==scenario->expected_transitions;
+  int trace_same=capture_ok&&!game_trace_overflow&&trace_alloc_events==trace_free_events&&trace_alloc_events>0;
+  for(unsigned i=0;i<ROOM_ALLOC_COUNT;i++) {
+    trace_replay_result_t *r=&trace_results[i];
+    trace_same=trace_same&&trace_backend_ok[i]&&r->alloc_calls==trace_alloc_events*TRACE_REPLAY_ROUNDS&&
+      r->free_calls==trace_free_events*TRACE_REPLAY_ROUNDS&&r->final_live==0;
+  }
+  all_ok=all_ok&&trace_same&&trace_export_ok;
+  printf("{\"example\":\"raylib_room_stream\",\"scenario\":\"%s\",\"arena_bytes\":%u,\"route_transitions\":%u,"
     "\"rooms_visited\":%u,\"room_revisits\":%u,\"blocked_gate_checks\":%u,"
     "\"all_ok\":%s,\"fingerprints_match\":%s,\"baseline\":",
-    ARENA_BYTES,results[ROOM_ALLOC_MEMOMAN].transitions,results[ROOM_ALLOC_MEMOMAN].room_visits,results[ROOM_ALLOC_MEMOMAN].revisits,results[ROOM_ALLOC_MEMOMAN].blocked_gates,
+    scenario->name,ARENA_BYTES,results[ROOM_ALLOC_MEMOMAN].transitions,results[ROOM_ALLOC_MEMOMAN].room_visits,results[ROOM_ALLOC_MEMOMAN].revisits,results[ROOM_ALLOC_MEMOMAN].blocked_gates,
     all_ok?"true":"false",same?"true":"false");
   print_backend_result(&results[ROOM_ALLOC_LIBC],ROOM_ALLOC_LIBC);
   printf(",\"memoman\":"); print_backend_result(&results[ROOM_ALLOC_MEMOMAN],ROOM_ALLOC_MEMOMAN);
   printf(",\"conte_tlsf\":"); print_backend_result(&results[ROOM_ALLOC_TLSF],ROOM_ALLOC_TLSF);
-  printf(",\"o1heap\":"); print_backend_result(&results[ROOM_ALLOC_O1HEAP],ROOM_ALLOC_O1HEAP); puts("}");
+  printf(",\"rlsf\":"); print_backend_result(&results[ROOM_ALLOC_RLSF],ROOM_ALLOC_RLSF);
+  printf(",\"o1heap\":"); print_backend_result(&results[ROOM_ALLOC_O1HEAP],ROOM_ALLOC_O1HEAP);
+  printf(",\"timer_resolution_ns\":%llu,\"timer_pair_overhead_ns\":%llu,\"trace_replay\":{\"event_count\":%u,\"alloc_events\":%u,\"free_events\":%u,\"rounds\":%u,"
+    "\"trace_fingerprint\":\"%016llx\",\"export_ok\":%s,\"all_ok\":%s,\"baseline\":",
+    (unsigned long long)timer_resolution_ns(),(unsigned long long)timer_pair_overhead,game_trace_count,trace_alloc_events,trace_free_events,TRACE_REPLAY_ROUNDS,
+    (unsigned long long)trace_hash,trace_export_ok?"true":"false",trace_same?"true":"false");
+  print_trace_result(&trace_results[ROOM_ALLOC_LIBC],ROOM_ALLOC_LIBC);
+  printf(",\"memoman\":"); print_trace_result(&trace_results[ROOM_ALLOC_MEMOMAN],ROOM_ALLOC_MEMOMAN);
+  printf(",\"conte_tlsf\":"); print_trace_result(&trace_results[ROOM_ALLOC_TLSF],ROOM_ALLOC_TLSF);
+  printf(",\"rlsf\":"); print_trace_result(&trace_results[ROOM_ALLOC_RLSF],ROOM_ALLOC_RLSF);
+  printf(",\"o1heap\":"); print_trace_result(&trace_results[ROOM_ALLOC_O1HEAP],ROOM_ALLOC_O1HEAP);
+  puts("}}");
   return all_ok?0:1;
 }
 #endif
@@ -691,8 +1054,19 @@ int main(int argc,char **argv) {
   if (argc>1&&strcmp(argv[1],"--benchmark")==0) {
     benchmark_mode=1;
     if (argc>2) snprintf(raylib_root,sizeof(raylib_root),"%s",argv[2]);
-    unsigned start=argc>3?(unsigned)atoi(argv[3])%4u:0u;
-    return run_paired_benchmark(start);
+    unsigned start=argc>3?(unsigned)atoi(argv[3])%ROOM_ALLOC_COUNT:0u;
+    unsigned scenario=argc>4?(unsigned)atoi(argv[4]):0u;
+    const char *trace_export=NULL;
+    if (argc>5) {
+      if (argc!=7||strcmp(argv[5],"--trace-export")!=0) {
+        fputs("usage: --benchmark [raylib-root] [backend-order] [scenario] [--trace-export path]\n",stderr); return 2;
+      }
+      trace_export=argv[6];
+    }
+    if(scenario>=sizeof(route_scenarios)/sizeof(route_scenarios[0])) {
+      fputs("invalid room-stream scenario index\n",stderr); return 2;
+    }
+    return run_paired_benchmark(start,&route_scenarios[scenario],trace_export);
   }
   fputs("this target only supports --benchmark\n",stderr);
   return 2;

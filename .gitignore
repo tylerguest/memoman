@@ -66,6 +66,9 @@ core.*
 bench/third_party/
 bench/build/
 bench/build-ab/
+bench/build-paired-ab/
+bench/build-paired-ab-compact/
+bench/rlsf_ffi/target/
 
 # 32-bit gate toolchain (scripts/wasm.sh)
 toolchains/

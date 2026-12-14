@@ -73,6 +73,86 @@ if(RAYLIB_WINDOWED_ONLY)
   target_include_directories(raylib_arena_game PRIVATE ../../src)
   target_compile_options(raylib_arena_game PRIVATE -Wall -Wextra -Wpedantic)
   target_link_libraries(raylib_arena_game PRIVATE raylib)
+  if(RLSF_LIBRARY AND EXISTS "${RLSF_LIBRARY}")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(PANGOCAIRO REQUIRED IMPORTED_TARGET pangocairo)
+    add_executable(memoman_lab
+      ../../extras/memoman_lab.c ../../src/memoman.c
+      ../../bench/adapters/memoman.c
+      ../../bench/adapters/tlsf.c ../../bench/third_party/tlsf/tlsf.c
+      ../../bench/adapters/rlsf.c
+      ../../bench/adapters/o1heap.c ../../bench/third_party/o1heap/o1heap/o1heap.c)
+    target_include_directories(memoman_lab PRIVATE
+      ../../src ../../bench ../../bench/third_party/tlsf ../../bench/third_party/o1heap/o1heap)
+    target_compile_definitions(memoman_lab PRIVATE BENCH_MEMOMAN_VERSION=\"working-tree\")
+    target_compile_options(memoman_lab PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(memoman_lab PRIVATE raylib "${RLSF_LIBRARY}" PkgConfig::PANGOCAIRO)
+    if(UNIX)
+      target_link_libraries(memoman_lab PRIVATE m)
+    endif()
+
+    add_executable(memoman_lab_frame_workload
+      ../../bench/memoman_lab_frame_workload.c ../../src/memoman.c
+      ../../bench/adapters/memoman.c
+      ../../bench/adapters/tlsf.c ../../bench/third_party/tlsf/tlsf.c
+      ../../bench/adapters/rlsf.c
+      ../../bench/adapters/o1heap.c ../../bench/third_party/o1heap/o1heap/o1heap.c)
+    target_include_directories(memoman_lab_frame_workload PRIVATE
+      ../../src ../../bench ../../bench/third_party/tlsf ../../bench/third_party/o1heap/o1heap)
+    target_compile_definitions(memoman_lab_frame_workload PRIVATE BENCH_MEMOMAN_VERSION="working-tree")
+    target_compile_options(memoman_lab_frame_workload PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(memoman_lab_frame_workload PRIVATE "${RLSF_LIBRARY}")
+    if(UNIX)
+      target_link_libraries(memoman_lab_frame_workload PRIVATE m)
+    endif()
+
+    add_executable(memoman_lab_mcu_queue_workload
+      ../../bench/memoman_lab_mcu_queue_workload.c
+      ../../bench/adapters/memoman.c ../../src/memoman.c
+      ../../bench/adapters/tlsf.c ../../bench/third_party/tlsf/tlsf.c
+      ../../bench/adapters/rlsf.c
+      ../../bench/adapters/o1heap.c ../../bench/third_party/o1heap/o1heap/o1heap.c)
+    target_include_directories(memoman_lab_mcu_queue_workload PRIVATE
+      ../../src ../../bench ../../bench/third_party/tlsf ../../bench/third_party/o1heap/o1heap)
+    target_compile_definitions(memoman_lab_mcu_queue_workload PRIVATE BENCH_MEMOMAN_VERSION="working-tree")
+    target_compile_options(memoman_lab_mcu_queue_workload PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(memoman_lab_mcu_queue_workload PRIVATE "${RLSF_LIBRARY}")
+    if(UNIX)
+      target_link_libraries(memoman_lab_mcu_queue_workload PRIVATE m)
+    endif()
+
+    add_executable(memoman_lab_scene_stream_workload
+      ../../bench/memoman_lab_scene_stream_workload.c
+      ../../bench/adapters/memoman.c ../../src/memoman.c
+      ../../bench/adapters/tlsf.c ../../bench/third_party/tlsf/tlsf.c
+      ../../bench/adapters/rlsf.c
+      ../../bench/adapters/o1heap.c ../../bench/third_party/o1heap/o1heap/o1heap.c)
+    target_include_directories(memoman_lab_scene_stream_workload PRIVATE
+      ../../src ../../bench ../../bench/third_party/tlsf ../../bench/third_party/o1heap/o1heap)
+    target_compile_definitions(memoman_lab_scene_stream_workload PRIVATE BENCH_MEMOMAN_VERSION="working-tree")
+    target_compile_options(memoman_lab_scene_stream_workload PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(memoman_lab_scene_stream_workload PRIVATE "${RLSF_LIBRARY}")
+    if(UNIX)
+      target_link_libraries(memoman_lab_scene_stream_workload PRIVATE m)
+    endif()
+
+    add_executable(memoman_lab_doc_store_workload
+      ../../bench/memoman_lab_doc_store_workload.c
+      ../../bench/adapters/memoman.c ../../src/memoman.c
+      ../../bench/adapters/tlsf.c ../../bench/third_party/tlsf/tlsf.c
+      ../../bench/adapters/rlsf.c
+      ../../bench/adapters/o1heap.c ../../bench/third_party/o1heap/o1heap/o1heap.c)
+    target_include_directories(memoman_lab_doc_store_workload PRIVATE
+      ../../src ../../bench ../../bench/third_party/tlsf ../../bench/third_party/o1heap/o1heap)
+    target_compile_definitions(memoman_lab_doc_store_workload PRIVATE BENCH_MEMOMAN_VERSION="working-tree")
+    target_compile_options(memoman_lab_doc_store_workload PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(memoman_lab_doc_store_workload PRIVATE "${RLSF_LIBRARY}")
+    if(UNIX)
+      target_link_libraries(memoman_lab_doc_store_workload PRIVATE m)
+    endif()
+  else()
+    message(STATUS "Skipping memoman_lab; set RLSF_LIBRARY to the pinned rlsf_ffi archive to enable it")
+  endif()
   if(UNIX)
     target_link_libraries(raylib_arena_game PRIVATE m)
   endif()
@@ -87,8 +167,12 @@ else()
   target_compile_definitions(raylib_room_stream_benchmark PRIVATE ROOM_STREAM_HEADLESS=1)
   target_compile_definitions(raylib_room_stream_benchmark PRIVATE ROOM_STREAM_ARENA_MB=${ROOM_STREAM_ARENA_MB})
   target_compile_options(raylib_room_stream_benchmark PRIVATE -Wall -Wextra -Wpedantic)
-  target_link_libraries(raylib_room_stream_benchmark PRIVATE raylib)
+  if(NOT RLSF_LIBRARY OR NOT EXISTS "${RLSF_LIBRARY}")
+    message(FATAL_ERROR "Set RLSF_LIBRARY to the pinned rlsf_ffi static archive")
+  endif()
+  target_link_libraries(raylib_room_stream_benchmark PRIVATE raylib "${RLSF_LIBRARY}")
   if(UNIX)
-    target_link_libraries(raylib_room_stream_benchmark PRIVATE m)
+    find_package(Threads REQUIRED)
+    target_link_libraries(raylib_room_stream_benchmark PRIVATE m pthread Threads::Threads ${CMAKE_DL_LIBS})
   endif()
 endif()

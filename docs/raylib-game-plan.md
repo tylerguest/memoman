@@ -67,12 +67,23 @@ room loads and unlocks room 2's eastern exit. Memoman owns each room's source fi
 platform/enemy/relic arrays, tile/collision grids, and retained decoded CPU pixels. The next room is fully read and allocated before the current room is freed;
 killed enemies and the relic state persist outside the streamed room. Scripted benchmarking, detailed
 cross-backend fingerprints, and dashboard result records are implemented by `make raylib-room-stream-bench`.
-The benchmark runs a deterministic gate-check and room-revisit route, rotates backend order, and
-aggregates repeated runs across libc, Memoman, Conte TLSF, and O1Heap. The three pool allocators receive
-the same fresh 16 MiB arena by default; libc remains an explicitly unbounded system reference. It records
+The benchmark runs three deterministic gate-check and room-revisit scenarios, rotates backend order, and
+aggregates repeated runs across libc, Memoman, Conte TLSF, RLSF, and O1Heap. The four bounded allocators receive
+the same fresh 16 MiB arena by default; libc remains an explicitly unbounded system reference. The headless
+benchmark automatically runs campaign progression, repeated backtracking, and large-room churn scenarios;
+no interactive play is needed. It records
 requested and allocator-reported block peaks, capacities, failures, clean teardown, load/transition timing,
-and allocator-call timing; the output is dashboard-loadable. Raylib's PNG
+and allocator-call timing; the output is dashboard-loadable. The deterministic route also supplies a
+game-owned allocation/free sequence that is replayed repeatedly in memory for allocator-only timings,
+separate from file reads, image decoding, and room parsing. Replay emits allocation and free latency
+percentiles independently, with the trace fingerprint and clock-pair overhead. Raylib's PNG
 decoder scratch stays on libc, while the retained decoded pixel buffers are allocated by the tested backend.
+The runner can export that captured event stream with `TRACE_EXPORT=build/traces/room RUNS=1 make raylib-room-stream-bench`;
+it writes one versioned JSONL trace per scenario (schema v2). Events contain operation,
+allocation ID, requested bytes, and the natural alignment required by `game_alloc`; the fingerprint hashes
+canonical fixed-width little-endian fields. Export writes to a temporary file and renames it after a complete write. The current game
+trace contains allocate/free events only; it does not exercise realloc or over-aligned requests. Trace
+writing happens after capture and outside timed replay.
 
 The four decoded fixtures are Raylib's pinned `cyberpunk_street_background.png` (512×192 RGBA),
 `tiles_diffuse.png` (512×512 RGBA), `parrots.png` (512×384 RGB), and `explosion.png` (1024×1024 RGBA).

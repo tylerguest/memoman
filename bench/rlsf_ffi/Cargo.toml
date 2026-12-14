@@ -7,6 +7,10 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+[features]
+default = []
+large-pool = []
+
 [lib]
 crate-type = ["staticlib"]
 path = "src/lib.rs"

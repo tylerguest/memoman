@@ -60,6 +60,10 @@ def merge_mode(raw_dir, out_dir, mode, repeats, sample_limit):
     runs = load_runs(raw_dir, mode)
     if len(runs) != repeats:
         raise RuntimeError(f"{mode}: expected {repeats} raw runs, found {len(runs)}")
+    if any(run.get("equal_total_budget") is not True for run in runs):
+        raise RuntimeError(
+            f"{mode}: refusing to aggregate results without equal-total-budget accounting"
+        )
     merged = dict(runs[0])
     merged["repeats"] = len(runs)
     merged["run_id"] = pathlib.Path(raw_dir).name
