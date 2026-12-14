@@ -4,6 +4,10 @@
 #include "memoman.h"
 #include "third_party/tlsf/tlsf.h"
 
+#ifndef MEMOMAN_ALIGN
+#define MEMOMAN_ALIGN (2 * sizeof(size_t))
+#endif
+
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -377,8 +381,8 @@ int main(int argc,char **argv) {
     tlsf_ok=run_backend(BACKEND_TLSF,&tlsf);
   }
   int same=memoman.fingerprint==tlsf.fingerprint && memoman.failures==tlsf.failures;
-  printf("{\"example\":\"scene_stream\",\"arena_bytes\":%u,\"control_reserved_bytes\":%u,\"memoman_control_bytes\":%zu,\"tlsf_control_bytes\":%zu,\"main_arena_bytes\":%u,\"scene_pool_bytes\":%u,\"assets\":%u,\"objects\":%u,\"scenes\":%u,\"frames_per_scene\":%u,\"tlsf_commit\":\"deff9ab\",\"all_ok\":%s,\"memoman\":",
-    TOTAL_ARENA_BYTES,2u*CONTROL_BYTES,mm_size()*2u,tlsf_size()*2u,MAIN_ARENA_BYTES,SCENE_POOL_BYTES,ASSET_COUNT,OBJECT_COUNT,SCENE_COUNT,FRAMES_PER_SCENE,mm_ok&&tlsf_ok&&same?"true":"false");
+  printf("{\"example\":\"scene_stream\",\"memoman_align\":%u,\"memoman_max_block_log2\":%u,\"memoman_sl_log2\":%u,\"arena_bytes\":%u,\"control_reserved_bytes\":%u,\"memoman_control_bytes\":%zu,\"tlsf_control_bytes\":%zu,\"main_arena_bytes\":%u,\"scene_pool_bytes\":%u,\"assets\":%u,\"objects\":%u,\"scenes\":%u,\"frames_per_scene\":%u,\"tlsf_commit\":\"deff9ab\",\"all_ok\":%s,\"memoman\":",
+    (unsigned)MEMOMAN_ALIGN,(unsigned)MEMOMAN_MAX_BLOCK_LOG2,(unsigned)MEMOMAN_SL_LOG2,TOTAL_ARENA_BYTES,2u*CONTROL_BYTES,mm_size()*2u,tlsf_size()*2u,MAIN_ARENA_BYTES,SCENE_POOL_BYTES,ASSET_COUNT,OBJECT_COUNT,SCENE_COUNT,FRAMES_PER_SCENE,mm_ok&&tlsf_ok&&same?"true":"false");
   print_metrics(&memoman); printf(",\"tlsf\":"); print_metrics(&tlsf); puts("}");
   return mm_ok&&tlsf_ok&&same?0:1;
 }

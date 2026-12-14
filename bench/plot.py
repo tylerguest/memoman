@@ -268,11 +268,11 @@ def capacity_svg(data):
     series = [f"{c['min']}–{c['max']} B" for c in first]
     rows = [(a["name"], [None if c["init_failed"] else c["fill_pct"] for c in a["capacity"]]) for a in data["allocators"]]
     ctl = ", ".join(f"{a['name']} {a['control_bytes']}" for a in data["allocators"] if a["control_bytes"])
-    notes = [f"Random sizes from each range allocated into a fresh {data['arena_bytes'] // 1024} KiB arena until the first "
-             "failure; bar = bytes requested / arena bytes",
-             f"Control structure inside the arena (bytes): {ctl}"]
+    notes = [f"Random sizes from each range allocated under a fixed total {data['arena_bytes'] // 1024} KiB budget "
+             "until the first failure; bar = requested bytes / total budget",
+             f"Control bytes (inside pool except rlsf's externally deducted control): {ctl}"]
     colors = ["#d8433b", "#e3893a", "#c9a227", "#2fa37a", "#3a6fd8", "#a64fc4"]
-    return grouped_bars_svg(rows, series, colors, "% of the arena handed out before the first failure (higher is better)",
+    return grouped_bars_svg(rows, series, colors, "% of total budget handed out before the first failure (higher is better)",
                             notes, fmt="{:.1f}", xmax=100)
 
 

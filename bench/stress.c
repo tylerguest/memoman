@@ -87,11 +87,13 @@ typedef struct {
 static uint8_t arena[ARENA_BYTES] __attribute__((aligned(64)));
 static slot_t slots[CAP_SLOTS];
 
-/* The rlsf adapter keeps control outside its pool. Existing runs can still
-** reproduce the original data-pool budget by leaving the opt-in unset. */
+/* The rlsf adapter keeps control outside its pool. Charge that control to the
+** same 70 KiB total budget used by allocators whose control is inside the pool. */
 static size_t arena_budget(const bench_alloc_t* a) {
-  if (a == &bench_rlsf && getenv("BENCH_EQUAL_TOTAL_BUDGET"))
-    return ARENA_BYTES - a->overhead();
+  if (a == &bench_rlsf) {
+    size_t overhead = a->overhead();
+    return overhead < ARENA_BYTES ? ARENA_BYTES - overhead : 0;
+  }
   return ARENA_BYTES;
 }
 
@@ -169,6 +171,8 @@ static int churn_replay_pass;
 typedef struct {
   double* samples; /* per-pair cost of each batch, harness overhead included */
   unsigned live;
+  unsigned live_blocks;
+  size_t requested_live_bytes;
   unsigned long long failures;
   unsigned long long misaligned_slots;
   int init_failed;
@@ -223,6 +227,19 @@ static void run_range(const bench_alloc_t* a, unsigned r, unsigned batches, unsi
   }
   out->failures += failures;
 
+  /* Report actual logical occupancy outside the timed region. Slot count alone
+  ** does not imply equal pressure because failed allocations leave empty slots. */
+  unsigned live_blocks = 0;
+  size_t requested_live_bytes = 0;
+  for (unsigned i = 0; i < live; i++) {
+    if (slots[i].p) {
+      live_blocks++;
+      requested_live_bytes += slots[i].size;
+    }
+  }
+  out->live_blocks = live_blocks;
+  out->requested_live_bytes = requested_live_bytes;
+
 #ifdef BENCH_CHURN_PROFILE
   churn_profile_end(st);
 #endif
@@ -260,6 +277,7 @@ static double print_ranges(const bench_alloc_t* a, unsigned batches, unsigned ba
       double med = quantile(sorted, batches, 0.5);
       sum += med;
       n++;
+      printf(",\"requested_live_bytes\":%zu,\"live_blocks\":%u", res->requested_live_bytes, res->live_blocks);
       printf(",\"p10\":%.1f,\"median\":%.1f,\"p90\":%.1f,\"max\":%.1f", quantile(sorted, batches, 0.1), med,
              quantile(sorted, batches, 0.9), sorted[batches - 1]);
       if (with_samples) {
@@ -597,8 +615,7 @@ int main(int argc, char** argv) {
     timer_floor(&overhead, &step);
     printf("\"timer_overhead\":%llu,\"tsc_step\":%llu,", (unsigned long long)overhead, (unsigned long long)step);
   }
-  printf("\"equal_total_budget\":%s,\"allocators\":[",
-         getenv("BENCH_EQUAL_TOTAL_BUDGET") ? "true" : "false");
+  printf("\"equal_total_budget\":true,\"allocators\":[");
 
   int first = 1;
   for (size_t step = 0; step < allocator_slots; step++) {

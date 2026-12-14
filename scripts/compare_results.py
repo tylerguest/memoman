@@ -5,7 +5,7 @@
 Footprint, failure counts, heap shapes, realloc in-place rates and the like
 are exact for a given allocator build, so any difference is a real change.
 Timing (latency, throughput, elapsed time, timer calibration, the comparison's `timing`) and the
-multi_heap thread scenarios (racy until REVIEW.md #3) are ignored.
+multi_heap thread scenarios are ignored because their timings are nondeterministic.
 
 Each input is either a run file from scripts/run_examples.sh (first line run
 metadata, then one line per example) or one combined dashboard line

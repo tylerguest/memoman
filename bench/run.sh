@@ -28,6 +28,7 @@
 #   BUILD_DIR=dir isolated compiler-output directory (default bench/build)
 #   MEMOMAN_CFLAGS=...  memoman's layout (src/memoman.c). Default: max block 2^17 and 16 classes per tier,
 #                matching rlsf's Tlsf<u16, u16, 12, 16> here; MEMOMAN_CFLAGS= (empty) is the default layout
+#   REQUIRE_ALL_ALLOCATORS=0  allow a partial local run; default requires all pinned comparators
 set -euo pipefail
 
 # OUT is relative to the caller's directory; everything else to bench/.
@@ -84,14 +85,14 @@ build() { # <name>
     # shellcheck disable=SC2086
     if ! $CC $CFLAGS $flags -w -c "$src" -o "$obj" 2>"$B/$name.build.log"; then
       echo "warning: $name failed to build, skipped (see bench/$B/$name.build.log)" >&2
-      return 0
+      return 1
     fi
     objs+=("$obj")
   done
   OBJS[$name]="${objs[*]}"
 }
 
-for name in memoman tlsf o1heap umm dlmalloc glibc; do build "$name"; done
+for name in memoman tlsf o1heap umm dlmalloc glibc; do build "$name" || true; done
 
 # rustup installs to ~/.cargo/bin, which may not be on PATH.
 if ! command -v cargo >/dev/null && [ -x "$HOME/.cargo/bin/cargo" ]; then PATH=$HOME/.cargo/bin:$PATH; fi
@@ -100,9 +101,10 @@ if command -v cargo >/dev/null; then
   if cargo build -q --release --locked --manifest-path rlsf_ffi/Cargo.toml --target-dir "$B/cargo"; then
     FLAGS[rlsf]=""
     SRCS[rlsf]="adapters/rlsf.c"
-    build rlsf
-    RLSF_LIB=$B/cargo/release/librlsf_ffi.a
-    OBJS[rlsf]="${OBJS[rlsf]} $RLSF_LIB"
+    if build rlsf; then
+      RLSF_LIB=$B/cargo/release/librlsf_ffi.a
+      OBJS[rlsf]="${OBJS[rlsf]} $RLSF_LIB"
+    fi
     if cargo build -q --release --locked --manifest-path rlsf_ffi/Cargo.toml --target-dir "$B/cargo" --target wasm32-wasip1; then
       RLSF_WASM=$B/cargo/wasm32-wasip1/release/librlsf_ffi.a
     else
@@ -113,6 +115,17 @@ if command -v cargo >/dev/null; then
   fi
 else
   echo "warning: cargo not found, rlsf skipped (install Rust to include it)" >&2
+fi
+
+if [ "${REQUIRE_ALL_ALLOCATORS:-1}" = 1 ]; then
+  missing=()
+  for name in memoman tlsf rlsf o1heap umm dlmalloc glibc; do
+    [ -n "${OBJS[$name]:-}" ] || missing+=("$name")
+  done
+  if ((${#missing[@]})); then
+    echo "error: required allocator(s) unavailable: ${missing[*]} (inspect build logs; install cargo for rlsf). Set REQUIRE_ALL_ALLOCATORS=0 only for exploratory partial runs." >&2
+    exit 1
+  fi
 fi
 
 # Timing run.
@@ -146,7 +159,7 @@ if [ "${SIZE_ONLY:-0}" = 1 ] || [ "${TAIL_ONLY:-0}" = 1 ]; then
     printf 'commit=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
     printf 'c_flags=%s\nmemoman_flags=%s\n' "$CFLAGS" "$MEMOMAN_CFLAGS"
     printf 'rust_opt_level=%s\n' "${CARGO_PROFILE_RELEASE_OPT_LEVEL:-3}"
-    printf 'cpu=%s\nrepeats=%s\nequal_total_budget=%s\n' "$CPU" "$REPEATS" "${BENCH_EQUAL_TOTAL_BUDGET:-unset}"
+    printf 'cpu=%s\nrepeats=%s\nequal_total_budget=true\n' "$CPU" "$REPEATS"
     if command -v rustc >/dev/null; then rustc --version; fi
     sha256sum "$ROOT/src/memoman.c" size_probe.c rlsf_ffi/Cargo.lock
   } >"$OUT/metadata.txt"

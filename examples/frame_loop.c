@@ -10,7 +10,7 @@
 **
 ** Reports per-op latency, end-of-frame cleanup cost, fragmentation drift
 ** (heap shape at several frame counts) and payload integrity.
-** Tracks REVIEW.md #21 (frame reset), #22 (WCET), #30 (fragmentation).
+** Measures frame reset cost, allocator latency, and fragmentation.
 */
 #define _GNU_SOURCE
 #include "ex_common.h"
@@ -38,7 +38,7 @@ static uint8_t arena[ARENA_BYTES] __attribute__((aligned(64)));
 static entity_t entities[MAX_ENTITIES];
 static transient_t transients[MAX_TRANSIENT];
 
-/* Share of mm_malloc results that are 16-byte aligned (REVIEW.md #5). */
+/* Share of mm_malloc results that are 16-byte aligned. */
 static unsigned long long malloc_calls, malloc_align16;
 
 static void count_align16(const void* p) {

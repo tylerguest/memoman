@@ -14,7 +14,7 @@
 <text x='1030.0' y='514' font-size='13' fill='#1d1d1f' text-anchor='middle'>100</text>
 <line x1='170' y1='16' x2='170' y2='496' stroke='#1d1d1f'/>
 <line x1='170' y1='496' x2='1030' y2='496' stroke='#1d1d1f'/>
-<text x='600.0' y='536' font-size='13' fill='#1d1d1f' text-anchor='middle'>% of the arena handed out before the first failure (higher is better)</text>
+<text x='600.0' y='536' font-size='13' fill='#1d1d1f' text-anchor='middle'>% of total budget handed out before the first failure (higher is better)</text>
 <text x='158' y='61.0' font-size='14' fill='#1d1d1f' text-anchor='end' font-weight='700'>memoman</text>
 <rect x='170' y='23.0' width='118.6' height='10' fill='#d8433b'/>
 <text x='293.6' y='32.0' font-size='10' fill='#6b6b70'>13.8</text>
@@ -42,16 +42,16 @@
 <rect x='170' y='158.0' width='748.6' height='10' fill='#a64fc4'/>
 <text x='923.6' y='167.0' font-size='10' fill='#6b6b70'>87.0</text>
 <text x='158' y='221.0' font-size='14' fill='#1d1d1f' text-anchor='end'>rlsf</text>
-<rect x='170' y='183.0' width='121.1' height='10' fill='#d8433b'/>
-<text x='296.1' y='192.0' font-size='10' fill='#6b6b70'>14.1</text>
-<rect x='170' y='194.0' width='431.1' height='10' fill='#e3893a'/>
-<text x='606.1' y='203.0' font-size='10' fill='#6b6b70'>50.1</text>
-<rect x='170' y='205.0' width='694.4' height='10' fill='#c9a227'/>
-<text x='869.4' y='214.0' font-size='10' fill='#6b6b70'>80.7</text>
-<rect x='170' y='216.0' width='737.4' height='10' fill='#2fa37a'/>
-<text x='912.4' y='225.0' font-size='10' fill='#6b6b70'>85.7</text>
-<rect x='170' y='227.0' width='808.3' height='10' fill='#3a6fd8'/>
-<text x='983.3' y='236.0' font-size='10' fill='#6b6b70'>94.0</text>
+<rect x='170' y='183.0' width='118.2' height='10' fill='#d8433b'/>
+<text x='293.2' y='192.0' font-size='10' fill='#6b6b70'>13.8</text>
+<rect x='170' y='194.0' width='421.2' height='10' fill='#e3893a'/>
+<text x='596.2' y='203.0' font-size='10' fill='#6b6b70'>49.0</text>
+<rect x='170' y='205.0' width='679.4' height='10' fill='#c9a227'/>
+<text x='854.4' y='214.0' font-size='10' fill='#6b6b70'>79.0</text>
+<rect x='170' y='216.0' width='721.9' height='10' fill='#2fa37a'/>
+<text x='896.9' y='225.0' font-size='10' fill='#6b6b70'>83.9</text>
+<rect x='170' y='227.0' width='796.8' height='10' fill='#3a6fd8'/>
+<text x='971.8' y='236.0' font-size='10' fill='#6b6b70'>92.7</text>
 <rect x='170' y='238.0' width='816.1' height='10' fill='#a64fc4'/>
 <text x='991.1' y='247.0' font-size='10' fill='#6b6b70'>94.9</text>
 <text x='158' y='301.0' font-size='14' fill='#1d1d1f' text-anchor='end'>o1heap</text>
@@ -105,6 +105,6 @@
 <text x='567' y='562' font-size='12' fill='#1d1d1f'>256–1023 B</text>
 <rect x='671' y='551' width='12' height='12' fill='#a64fc4'/>
 <text x='688' y='562' font-size='12' fill='#1d1d1f'>1024–4095 B</text>
-<text x='170' y='584' font-size='12' fill='#6b6b70'>Random sizes from each range allocated into a fresh 70 KiB arena until the first failure; bar = bytes requested / arena bytes</text>
-<text x='170' y='600' font-size='12' fill='#6b6b70'>Control structure inside the arena (bytes): memoman 1368, Conte TLSF 6536, rlsf 1568</text>
+<text x='170' y='584' font-size='12' fill='#6b6b70'>Random sizes from each range allocated under a fixed total 70 KiB budget until the first failure; bar = requested bytes / total budget</text>
+<text x='170' y='600' font-size='12' fill='#6b6b70'>Control bytes (inside pool except rlsf&#x27;s externally deducted control): memoman 1368, Conte TLSF 6536, rlsf 1568</text>
 </svg>

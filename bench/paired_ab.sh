@@ -20,7 +20,7 @@ mkdir -p "$D"
   printf 'commit=%s\n' "$(git rev-parse HEAD)"
   printf 'cpu=%s\nruns=%s\ncflags=%s\n' "$CPU" "$RUNS" "$CFLAGS"
   printf 'base_flags=%s\nnew_flags=%s\n' "$MEMOMAN_BASE_CFLAGS" "$MEMOMAN_NEW_CFLAGS"
-  printf 'equal_total_budget=%s\n' "${BENCH_EQUAL_TOTAL_BUDGET:-unset}"
+  printf 'equal_total_budget=true\n'
   gcc --version | sed -n '1p'
   sha256sum "$BASE_SRC" "$NEW_SRC" stress.c
 } > "$D/metadata.txt"

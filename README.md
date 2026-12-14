@@ -30,8 +30,24 @@ It targets real-time and embedded workloads where predictability matters more th
 - `mm_add_pool()` requires `mem` aligned to `sizeof(size_t)` and rounds the end down. Pools must fit the
   configured size limit and leave room for overhead and a minimum block. The supplied range must be
   disjoint from the control buffer, and the rounded range must be disjoint from registered pools.
+- `mm_create_with_pool()` leaves the supplied buffer untouched if it cannot create both the control
+  structure and its first pool.
+- `mm_malloc()` returns `NULL` for a zero-byte request. `mm_memalign()` requires a nonzero power-of-two
+  alignment below the configured block-size limit; zero-byte requests and invalid alignments return
+  `NULL`. Requests aligned above `mm_align_size()` use padding inside the allocated block.
 - All state lives in the caller's memory: the control structure and a 2-word header at the start of each pool.
   `mm_destroy()` does nothing, and an arena can be dropped or re-created at any time.
+- `mm_reset()` invalidates every outstanding allocation while keeping the pools registered. A successful
+  `mm_remove_pool()` requires that pool to be empty; its handle becomes invalid and the caller may reuse its
+  memory. `mm_block_size()` accepts only `NULL` or a live allocation pointer from Memo Man; other pointers
+  have undefined behavior. Its result is usable payload capacity, which is at least the requested size.
+- `mm_walk_pool()` reports each block's payload span, not the original request size. For an over-aligned
+  allocation, that span can include leading alignment padding; use `mm_block_size()` for a live allocation's
+  usable capacity. The walker reports whether each block is allocated or free.
+- `mm_realloc(NULL, n)` behaves like `mm_malloc(n)`. `mm_realloc(p, 0)` frees `p` and returns `NULL`. An
+  allocation that moves during realloc is guaranteed only the base `mm_align_size()` alignment; extra
+  alignment from a previous `mm_memalign()` call is not preserved. If realloc fails, the original allocation
+  and its contents remain valid.
 - Not thread-safe per instance: there is no internal locking. Separate instances are independent and can be used
   from separate threads.
 - TLSF pointer contract: non-NULL pointers passed to `mm_free()` and `mm_realloc()` must be live pointers returned by the same allocator. Invalid pointers, interior pointers, stale pointers, and double frees are undefined behavior.
@@ -63,8 +79,7 @@ coalescing) and pushes the result onto its class list.
 
 ## Drawbacks
 
-Measured against the alternatives (see below); the review tracks each one with a target
-([REVIEW.md](REVIEW.md), scorecard).
+Measured against the alternatives (see below); the [roadmap](ROADMAP.md) tracks current goals and decisions.
 
 - **No concurrency.** One allocator per thread, or locking by the caller.
 - **Size-class rounding.** Good fit can split a larger block than needed, and a request can still fail while
@@ -81,7 +96,7 @@ Measured against the alternatives (see below); the review tracks each one with a
 
 ## Measured Performance
 
-Cost of one free + allocate pair at steady state on a 70 KiB arena (up to 256 live blocks), for ten
+Cost of one free + allocate pair at steady state under a 70 KiB total memory budget (up to 256 live blocks), for ten
 request-size ranges. Lower is better; each violin shows a representative 2,000-sample subset from
 14,000 batch means pooled across seven independent process runs. Allocator order rotates through all
 seven positions; the tick is the median computed from all 14,000 batch means.
@@ -102,8 +117,9 @@ requests are plain `mm_malloc` for memoman; 32 B ones pad inside the block:
 
 ![Cost per free + allocate pair at 8, 16 and 32 B alignment](docs/bench/align.svg)
 
-**Usable capacity:** random sizes allocated into a fresh 70 KiB arena until the first failure. The control
-structure and per-block overhead count against the allocator:
+**Usable capacity:** random sizes allocated under the same 70 KiB total memory budget until the first failure.
+Control structures count against that budget: Memoman and Conte TLSF store theirs in the pool; rlsf's external
+control bytes are deducted from its pool allowance. Per-block overhead also counts:
 
 ![Percent of the arena handed out before the first failed allocation, per request-size range](docs/bench/capacity.svg)
 
@@ -161,98 +177,71 @@ portable C (`MEMOMAN_NO_BUILTINS` forces it).
 ## Benchmarks & Examples
 
 ```bash
-make bench && ./extras/bin/benchmark_suite      # throughput (bulk, random churn, binary tree)
-make bench-compare                              # comparison charts in docs/bench (see Measured Performance)
-make wcet && ./extras/bin/wcet_benchmark        # per-operation latency (p50/p99/max)
-make extras && ./extras/bin/latency_histogram   # frame-loop latency histogram
-make examples                                   # all examples, built into examples/bin/
-./scripts/run_examples.sh                       # baseline workloads -> results/<commit>.jsonl
-make scene-stream-bench RUNS=5                  # fixed-budget scene load/churn/unload vs Conte TLSF
-make raylib-arena-game                           # play the Raylib room-streaming demo (Memoman)
-ALLOCATOR=system make raylib-arena-game          # same game with libc for comparison
-make raylib-room-stream-bench RUNS=5             # libc, Memoman, Conte TLSF, O1Heap room-stream comparison
+make bench-compare                         # regenerate the comparison charts above
+make tlsf-bench RUNS=5 CPU=2               # focused paths and scene-stream trace
+make wcet && ./extras/bin/wcet_benchmark   # controlled per-operation timing fixtures
+make examples                              # build examples in examples/bin/
+./scripts/run_examples.sh                  # run baseline examples into results/
+make raylib-arena-game                      # play the Raylib room-streaming demo
+make memoman-lab                            # interactive visual allocator stress test
+ALLOCATOR=system make raylib-arena-game     # run that game with libc
+make raylib-room-stream-bench RUNS=20       # paired campaign, backtrack, and large-room traces
 ```
 
-The Raylib game requires the checkout in `../raylib` by default; set `RAYLIB_DIR` to override it. It is a
-four-room platforming prototype with authored room files, persistent enemy/relic state, and a relic-gated
-dash route. Room source, parsed geometry, tile/collision grids, and retained decoded PNG pixels use the
-selected backend; Raylib's decoder scratch, window, and GPU allocations stay on libc/graphics APIs.
-`make raylib-room-stream-bench RUNS=5` automatically runs campaign, backtracking, and large-room churn
-routes headlessly and writes dashboard-loadable records
-to `build/raylib-room-stream/latest.jsonl`; load it with the dashboard's **Load local benchmark** control.
-The three pool allocators receive the same fresh 16 MiB arena by default; libc is the unbounded system reference.
-Set `ARENA_MB=8` to run a tighter capacity check (O1Heap may fail this route due to simultaneous large room images).
-See
-[`docs/raylib-game-plan.md`](docs/raylib-game-plan.md) for the scope and measurement plan.
+The Raylib game uses the checkout in `../raylib` by default; set `RAYLIB_DIR` to override it. It is a
+four-room campaign with authored rooms and persistent game state. Room data and retained image pixels use
+the selected allocator; Raylib's decoder scratch, window, and GPU allocations stay on their normal APIs.
+The headless benchmark compares MemoMan, pinned Conte TLSF, RLSF, and O1Heap on the same fresh 16 MiB
+arena; libc is an unbounded system reference. It writes records to
+`build/raylib-room-stream/latest.jsonl`, including paired MemoMan-minus-Conte allocation/free latency
+deltas and 95% intervals when at least 20 runs per scenario are collected, plus host, CPU, compiler, and
+build metadata. RLSF does not expose internal validation or heap-shape metrics, so those values are
+reported as unavailable. Set `ARENA_MB=8` for a
+tighter capacity check. `TRACE_EXPORT=build/traces/room RUNS=1 make raylib-room-stream-bench` exports
+versioned per-scenario traces for inspection; the runner replays captured events in memory and does not
+yet import saved trace files. See the [Raylib plan](docs/raylib-game-plan.md) for workload scope and limits.
 
-Pin benchmark runs to one CPU (`taskset -c N`) for stable numbers.
+`make memoman-lab` opens a native Raylib comparison lab for Memoman, pinned Conte TLSF, rlsf, and
+O1Heap. Each backend receives the same generated allocation/free/reallocation IDs and a 1 MiB total
+budget; rlsf's external control bytes are deducted from its pool. The live panel compares requested
+bytes, allocation failures, alignment misses, and rolling operation latency. O1Heap cannot honor
+32-byte alignment, so those misses are shown as a limitation. The Memoman map shows address ordered
+block occupancy and largest-free-block fragmentation. Its third profile allocates 1,880 492-byte
+blocks, frees alternating allocations, probes a 96 KiB request at 16-byte alignment, releases the rest,
+and retries the same request. It reports setup, probe, and recovery outcomes per backend; Memoman's exact free-space
+walk confirms when the probe is fragmentation-limited. Per-operation checks run Memoman validation,
+Conte TLSF's pool checks, and O1Heap's invariant checker; the pinned rlsf bridge has no structural
+validator. The fourth profile sweeps boundary sizes and alignments, forces an expected OOM, checks live
+payload preservation, and verifies recovery. Realloc is emulated as allocate-copy-free for all backends
+so the operation semantics match.
 
-### Bounded allocator paths
+Click the controls or use `1`–`4` to change scenarios, Space to pause, `N` to step, `V` to toggle
+per-operation validation, `R` to reset with a new seed, `E` to export, and `+`/`-` to change speed.
+Export writes `memoman-lab-run.json` with seed, profile, backend versions and metrics, plus the last
+128 operations. Replay with the command in that file or directly with
+`build/memoman-lab/memoman_lab --profile 0|1|2|3 --seed 0x1234 --steps 5000`.
+Run the same seeded workload without opening a window with
+`build/memoman-lab/memoman_lab --self-test --profile 2 --seed 0x1234 --steps 5000`; it prints JSON
+with allocator correctness, workload completion, capacity failures, alignment misses, and the
+fragmentation probe/recovery results. Profile 3 is the boundary/alignment gauntlet. Expected
+capacity failures are reported separately from allocator integrity, and profile 2 reports whether
+its fragmentation probe and recovery behaved as the setup predicted.
 
-`make wcet` builds a Memoman-only harness that checks higher-tier search, own-bin fallback and
-too-small-head failure, padded alignment, coalescing, and realloc growth, movement, shrink, and
-failure preservation. It times the allocator call and checks the resulting heap outside the timed
-interval. On the 16 B natural alignment build it also reports batched 256 B allocation and free
-timings for matched natural and padded 32 B requests. The reported percentiles and maxima include
-timer overhead and can vary with scheduling. A measured maximum is an observation for that run.
+The headless traces also include game frames (`make memoman-lab-frame-campaign`), scene streaming
+(`make memoman-lab-scene-campaign`), a 64 KiB packet queue (`make memoman-lab-mcu-queue-campaign`),
+and a 128 KiB document store (`make memoman-lab-doc-store-campaign`). They replay identical seeded
+requests across the four backends and preserve raw results; expected out-of-memory outcomes are
+service misses, not automatic corruption. These workload timings are exploratory; use the paired
+benchmark targets for allocator performance claims.
 
-Run the full local benchmark pass with:
+The live timings include timer overhead and are useful for spotting a path worth investigating. Use
+the pinned repeated `make bench-compare` results for performance conclusions. Building the lab uses
+the pinned TLSF/O1Heap sources and Cargo's locked rlsf dependencies. Raylib comes from `../raylib` by
+default; set `RAYLIB_DIR` to override it. See the [Memory Lab diagnostic scope and limits](docs/memoman-lab.md).
 
-```bash
-make tlsf-bench RUNS=5
-# Optional: pin the focused path runs to an available CPU.
-make tlsf-bench RUNS=5 CPU=2
-```
-
-It saves controlled Memoman paths, Memoman-only split/free-list/pool edge fixtures, matched
-Memoman-versus-Conte TLSF API paths for malloc success/failure, free with zero/one/two neighbors,
-alignment, and realloc shrink/grow/move/failure, optional matched Memoman-versus-rlsf controls,
-and separately instrumented Memoman churn under `build/tlsf-path-bench/`. `CPU=N` optionally pins those focused
-runs with `taskset`. The rlsf control is not Conte TLSF, and profiled churn data must not be merged
-with unprofiled timing output. Conte TLSF is also compared in the bounded scene-stream workload,
-which writes `build/scene-stream/latest.jsonl`. `RUNS=5` repeats that workload five times by default.
-If Cargo is unavailable, the rlsf subrun is marked skipped while the other layers still complete.
-Focused timing and profile records are versioned JSONL (`memoman-paths.jsonl`,
-`memoman-path-edges.jsonl`, `memoman-vs-conte-paths.jsonl`, and `memoman-churn-profile.jsonl`);
-build details and source hashes are in `metadata.txt`. Load the JSONL files together using the
-dashboard's multi-file local benchmark picker. Run just the path suite with `make tlsf-path-bench`
-(or pass `CPU=2` to pin it).
-
-The source gives these bounds on work for a fixed build, independent of the number of pools or
-live blocks:
-
-| Operation | Work bound |
-| --- | --- |
-| `mm_malloc` | Map the request once, scan at most two bitmap words for set bits, and remove one list head. Split at most once and insert the remainder. The fallback inspects only the request bin head. |
-| `mm_memalign` | At natural alignment, use `mm_malloc`. Otherwise search once with worst-case padding included, split at most once, and store a back-pointer if padding was needed. |
-| `mm_free` | Inspect both physical neighbors, remove and merge at most two free blocks, and insert one block. |
-| `mm_realloc` in place | Inspect the next block, absorb it if needed, and split at most once. A new remainder can merge with its next neighbor once before insertion. |
-| Moving `mm_realloc` | Allocate and free with the bounds above, plus a copy of up to the smaller of the old usable size and new request. |
-
-To build only the matched 256 B cases with rlsf, run `make wcet-compare` with Cargo
-available, then `taskset -c 2 ./build/wcet/compare` (choose an available CPU). Or use
-`make tlsf-path-bench` to run it and save the output with the other focused results.
-Both allocators get the same total memory budget. The harness checks returned
-addresses, reuse of the original holes, and guard contents outside the timed
-region. A second table compares free with zero, left, right, and two free
-neighbors. Its refill checks the merged size and starting address while
-checking the surviving neighbors. A memoman-only table isolates bin-head
-removal when the bin stays populated, empties, or also empties its tier.
-The reported p99 describes batch averages.
-
-To see how churn changes the allocator's work, run `make churn-profile`. It reports
-JSON lines for 16 B and 32 B requests, with selected size classes, padding, splits,
-and coalesces. Build with `make build/churn-profile`, then run
-`./build/churn-profile churn > build/churn-profile.jsonl` to save the report.
-
-### Results dashboard
-
-Every push runs the unit tests and the example workloads in GitHub Actions
-(`.github/workflows/examples.yml`) and appends the results to `data/runs.jsonl` on the `gh-pages` branch.
-The charts (`dashboard/index.html`) are served at <https://tylerguest.github.io/memoman/>, one point per
-push, per branch. Footprint and fragmentation metrics are deterministic; latency comes from shared runners
-and is noisy. Each run lists the deterministic metrics that changed since the previous run on its branch
-(`scripts/compare_results.py OLD NEW` does the same locally, e.g. against `results/baseline.jsonl`).
+For focused fixture coverage, output formats, equal-budget rules, and interpretation limits, see the
+[TLSF benchmark plan](docs/tlsf-benchmark-plan.md). Load local JSONL results with the dashboard's
+**Load local benchmark** control, or view CI history at <https://tylerguest.github.io/memoman/>.
 
 ## Minimal Example
 
@@ -316,8 +305,8 @@ Handles are typed: `mm_t` for an allocator, `mm_pool_t` for a pool. `MEMOMAN_VER
 .
 ├── LICENSE
 ├── Makefile
+├── ROADMAP.md
 ├── README.md
-├── REVIEW.md                 # review findings, testing policy and plan
 ├── src/
 │   ├── memoman.c
 │   └── memoman.h

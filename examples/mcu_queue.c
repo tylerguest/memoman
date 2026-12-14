@@ -12,7 +12,7 @@
 ** heap would be.
 **
 ** Reports control structure overhead, usable bytes, packet allocation failure
-** causes, latency, and heap shape. Tracks REVIEW.md #6, #20, and #30.
+** causes, latency, and heap shape.
 */
 #define _GNU_SOURCE
 #include "ex_common.h"

@@ -12,7 +12,7 @@
 ** deterministic content that is verified on growth, delete and at the end.
 ** Reports realloc in-place rate, malloc 16-byte alignment, the fragmentation
 ** cost of malloc vs memalign, heap shape and latency.
-** Tracks REVIEW.md #5, #2, #28, #30.
+** Exercises aligned buffers, realloc growth, fragmentation, and payload integrity.
 */
 #define _GNU_SOURCE
 #include "ex_common.h"

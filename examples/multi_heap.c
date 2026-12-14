@@ -10,7 +10,7 @@
 **   threads_N   - N threads, each owning its own heap on its own arena, run
 **                 create / random ops with payload checks / validate / destroy.
 **
-** Tracks REVIEW.md #3, #19, #25. On the old registry-based allocator (before step 4)
+** Checks independent allocator instances and concurrent use. On the old registry-based allocator
 ** drop_arena crashed, recreate hung and threads_N>1 raced; each allocator now
 ** keeps its pool list in its own memory, so all of them must pass.
 */

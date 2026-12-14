@@ -37,7 +37,7 @@ compiler=$(${CC:-gcc} --version | head -1)
 printf '{"run":{"commit":"%s","memoman_src":"%s","date":"%s","cpu":"%s","compiler":"%s","pinned_cpu":"%s"}}\n' \
   "$sha" "$src_hash" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$cpu_model" "$compiler" "$CPU" > "$OUT"
 
-# Footprint of the allocator itself (REVIEW.md #13, #17, #20): code/data size and
+# Footprint of the allocator itself: code/data size and
 # per-function stack frames at -O2, from one compile with -fstack-usage.
 fp_dir=$(mktemp -d)
 if ${CC:-gcc} -std=c99 -Isrc -O2 -DNDEBUG -fstack-usage -c src/memoman.c -o "$fp_dir/memoman.o"; then
