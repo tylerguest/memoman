@@ -25,9 +25,10 @@
 #define MAX_EFFECTS 48u
 #define ROOM_COUNT 4
 #define MAX_TIMING_SAMPLES 4096u
-#define MAX_GAME_TRACE_EVENTS 512u
+#define MAX_GAME_TRACE_EVENTS 32768u /* 32K events bounds imported files to about 16 MiB. */
 #define TRACE_REPLAY_ROUNDS 64u
 #define MAX_TRACE_ALLOC_EVENTS (MAX_GAME_TRACE_EVENTS/2u)
+#define MAX_TRACE_TIMING_SAMPLES 65536u
 #define ROOM_TILE_COLUMNS 32u
 #define ROOM_TILE_ROWS 18u
 
@@ -765,10 +766,17 @@ static void trace_record_failure(trace_replay_result_t *out,unsigned round,size_
 }
 static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result_t *out) {
   enum { MAX_TRACE_ALLOCS=MAX_GAME_TRACE_EVENTS };
-  void *pointers[MAX_TRACE_ALLOCS]={0};
-  size_t sizes[MAX_TRACE_ALLOCS]={0},blocks[MAX_TRACE_ALLOCS]={0};
-  static uint64_t alloc_times[MAX_TRACE_ALLOC_EVENTS*TRACE_REPLAY_ROUNDS];
-  static uint64_t free_times[MAX_TRACE_ALLOC_EVENTS*TRACE_REPLAY_ROUNDS];
+  void **pointers=(void**)calloc(MAX_TRACE_ALLOCS,sizeof(*pointers));
+  size_t *sizes=(size_t*)calloc(MAX_TRACE_ALLOCS,sizeof(*sizes));
+  size_t *blocks=(size_t*)calloc(MAX_TRACE_ALLOCS,sizeof(*blocks));
+  static uint64_t alloc_times[MAX_TRACE_TIMING_SAMPLES];
+  static uint64_t free_times[MAX_TRACE_TIMING_SAMPLES];
+  if(!pointers||!sizes||!blocks) {
+    free(pointers); free(sizes); free(blocks);
+    trace_record_failure(out,0,SIZE_MAX,NULL,"replay_bookkeeping_oom",0);
+    fprintf(stderr,"out of memory allocating replay bookkeeping for %u IDs\n",MAX_TRACE_ALLOCS);
+    return 0;
+  }
   unsigned alloc_samples_count=0,free_samples_count=0;
   unsigned expected_allocs=0,expected_frees=0;
   int all_rounds_ok=1;
@@ -799,8 +807,8 @@ static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result
   room_allocator_destroy();
   for (unsigned round=0;round<TRACE_REPLAY_ROUNDS;round++) {
     memset(allocator_arena,0,sizeof(allocator_arena));
-    memset(pointers,0,sizeof(pointers));
-    memset(sizes,0,sizeof(sizes)); memset(blocks,0,sizeof(blocks));
+    memset(pointers,0,MAX_TRACE_ALLOCS*sizeof(*pointers));
+    memset(sizes,0,MAX_TRACE_ALLOCS*sizeof(*sizes)); memset(blocks,0,MAX_TRACE_ALLOCS*sizeof(*blocks));
     room_allocator_init(backend,allocator_arena,sizeof(allocator_arena));
     out->failure_free_bytes_available=backend==ROOM_ALLOC_MEMOMAN||backend==ROOM_ALLOC_TLSF;
     if (out->validation_available&&!room_allocator_validate()) {
@@ -828,7 +836,7 @@ static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result
         uint64_t t0=now_ns();
         void *ptr=room_allocator_alloc_aligned(sizeof(alloc_header_t)+event->bytes,event->alignment);
         uint64_t elapsed=now_ns()-t0;
-        if (alloc_samples_count<MAX_GAME_TRACE_EVENTS*TRACE_REPLAY_ROUNDS)
+        if (alloc_samples_count<MAX_TRACE_TIMING_SAMPLES)
           alloc_times[alloc_samples_count++]=elapsed;
         out->alloc_calls++;
         if (!ptr || (uintptr_t)ptr%event->alignment) {
@@ -852,7 +860,7 @@ static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result
         uint64_t t0=now_ns();
         room_allocator_free_aligned(pointers[event->id],event->alignment);
         uint64_t elapsed=now_ns()-t0;
-        if (free_samples_count<MAX_GAME_TRACE_EVENTS*TRACE_REPLAY_ROUNDS)
+        if (free_samples_count<MAX_TRACE_TIMING_SAMPLES)
           free_times[free_samples_count++]=elapsed;
         out->free_calls++;
         live-=sizes[event->id]; live_blocks-=blocks[event->id];
@@ -893,9 +901,9 @@ static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result
   out->free_p99=trace_percentile(free_times,free_samples_count,99,100);
   out->free_p999=trace_percentile(free_times,free_samples_count,999,1000);
   out->free_max=trace_percentile(free_times,free_samples_count,100,100);
-  out->route_completed=all_rounds_ok&&
-    alloc_samples_count==expected_allocs*TRACE_REPLAY_ROUNDS&&
-    free_samples_count==expected_frees*TRACE_REPLAY_ROUNDS;
+  out->route_completed=all_rounds_ok&&out->alloc_calls==expected_allocs*TRACE_REPLAY_ROUNDS&&
+    out->free_calls==expected_frees*TRACE_REPLAY_ROUNDS;
+  free(pointers); free(sizes); free(blocks);
   return out->route_completed&&out->failures==0&&out->alloc_calls==out->free_calls&&
     (!out->validation_available||out->validation_ok);
 }
