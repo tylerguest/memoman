@@ -158,21 +158,22 @@ if(RAYLIB_WINDOWED_ONLY)
   endif()
 else()
   # The room-stream route is headless and should not need GLFW/X11/OpenGL.
-  add_executable(raylib_room_stream_benchmark
-    ../../extras/games/room_runner.c ../../extras/games/room_allocator.c
-    ../../src/memoman.c ../../bench/third_party/tlsf/tlsf.c
-    ../../bench/third_party/o1heap/o1heap/o1heap.c)
-  target_include_directories(raylib_room_stream_benchmark PRIVATE
-    ../../src ../../bench/third_party/tlsf ../../bench/third_party/o1heap/o1heap)
-  target_compile_definitions(raylib_room_stream_benchmark PRIVATE ROOM_STREAM_HEADLESS=1)
-  target_compile_definitions(raylib_room_stream_benchmark PRIVATE ROOM_STREAM_ARENA_MB=${ROOM_STREAM_ARENA_MB})
-  target_compile_options(raylib_room_stream_benchmark PRIVATE -Wall -Wextra -Wpedantic)
-  if(NOT RLSF_LIBRARY OR NOT EXISTS "${RLSF_LIBRARY}")
-    message(FATAL_ERROR "Set RLSF_LIBRARY to the pinned rlsf_ffi static archive")
-  endif()
-  target_link_libraries(raylib_room_stream_benchmark PRIVATE raylib "${RLSF_LIBRARY}")
-  if(UNIX)
-    find_package(Threads REQUIRED)
-    target_link_libraries(raylib_room_stream_benchmark PRIVATE m pthread Threads::Threads ${CMAKE_DL_LIBS})
+  if(RLSF_LIBRARY AND EXISTS "${RLSF_LIBRARY}")
+    add_executable(raylib_room_stream_benchmark
+      ../../extras/games/room_runner.c ../../extras/games/room_allocator.c
+      ../../src/memoman.c ../../bench/third_party/tlsf/tlsf.c
+      ../../bench/third_party/o1heap/o1heap/o1heap.c)
+    target_include_directories(raylib_room_stream_benchmark PRIVATE
+      ../../src ../../bench/third_party/tlsf ../../bench/third_party/o1heap/o1heap)
+    target_compile_definitions(raylib_room_stream_benchmark PRIVATE ROOM_STREAM_HEADLESS=1)
+    target_compile_definitions(raylib_room_stream_benchmark PRIVATE ROOM_STREAM_ARENA_MB=${ROOM_STREAM_ARENA_MB})
+    target_compile_options(raylib_room_stream_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(raylib_room_stream_benchmark PRIVATE raylib "${RLSF_LIBRARY}")
+    if(UNIX)
+      find_package(Threads REQUIRED)
+      target_link_libraries(raylib_room_stream_benchmark PRIVATE m pthread Threads::Threads ${CMAKE_DL_LIBS})
+    endif()
+  else()
+    message(STATUS "Skipping raylib_room_stream_benchmark; set RLSF_LIBRARY to the pinned rlsf_ffi archive to enable it")
   endif()
 endif()
