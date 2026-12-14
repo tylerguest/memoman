@@ -198,8 +198,13 @@ deltas and 95% intervals when at least 20 runs per scenario are collected, plus 
 build metadata. RLSF does not expose internal validation or heap-shape metrics, so those values are
 reported as unavailable. Set `ARENA_MB=8` for a
 tighter capacity check. `TRACE_EXPORT=build/traces/room RUNS=1 make raylib-room-stream-bench` exports
-versioned per-scenario traces for inspection; the runner replays captured events in memory and does not
-yet import saved trace files. See the [Raylib plan](docs/raylib-game-plan.md) for workload scope and limits.
+versioned per-scenario schema-v2 JSONL traces. To replay one saved trace against the same backends, run
+`build/raylib-room-stream/raylib_room_stream_benchmark --replay-trace build/traces/room.campaign.jsonl`;
+the optional backend-order argument rotates which backend runs first. Import validates completeness,
+event ordering and IDs, allocation/free balance, alignment, and the canonical fingerprint before replay.
+This format covers the game's natural-alignment allocate/free calls only; it is not yet a general application
+capture adapter and does not represent realloc. Use the same build, hardware, and arena budget when comparing
+replays. See the [Raylib plan](docs/raylib-game-plan.md) for workload scope and limits.
 
 `make memoman-lab` opens a native Raylib comparison lab for Memoman, pinned Conte TLSF, rlsf, and
 O1Heap. Each backend receives the same generated allocation/free/reallocation IDs and a 1 MiB total

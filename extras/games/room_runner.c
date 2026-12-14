@@ -975,6 +975,106 @@ static int export_game_trace(const char *path,const route_scenario_t *scenario,
   free(temporary_path);
   return ok;
 }
+/* The importer intentionally accepts the canonical JSONL emitted above.  This
+   keeps the interchange format strict and dependency-free in the C runner. */
+static int load_game_trace(const char *path,char scenario[64],uint64_t *fingerprint) {
+  game_trace_count=0; game_trace_overflow=0;
+  FILE *f=fopen(path,"r");
+  if(!f) { fprintf(stderr,"cannot open trace '%s'\n",path); return 0; }
+  char line[512],schema[64],fpformat[64],source[64],requested[96],align_semantics[96];
+  char hash_text[17],complete[6],overflow[6]; unsigned version=0,count=0,allocs=0,frees=0;
+  size_t header_align=0; int n=0;
+  if(!fgets(line,sizeof(line),f)||!strchr(line,'\n')) {
+    fclose(f); fprintf(stderr,"invalid or oversized trace header\n"); return 0;
+  }
+  int in_string=0;
+  for(const char *p=line;*p;p++) {
+    if(*p=='"') { in_string=!in_string; continue; }
+    if(!in_string&&(*p=='-'||*p=='+')) { fclose(f); fprintf(stderr,"signed numeric field in trace header\n"); return 0; }
+    if(!in_string&&*p>='0'&&*p<='9') {
+      size_t digits=0; while(p[digits]>='0'&&p[digits]<='9') digits++;
+      /* The current game trace is bounded well below 1 GB; keeping decimal
+         fields to nine digits makes every destination conversion overflow-safe. */
+      if(digits>9) { fclose(f); fprintf(stderr,"numeric field too large in trace header\n"); return 0; }
+      p+=digits-1;
+    }
+  }
+  if(sscanf(line,"{\"record_type\":\"header\",\"schema\":\"%63[^\"]\",\"schema_version\":%u,\"fingerprint_format\":\"%63[^\"]\",\"scenario\":\"%63[^\"]\",\"source\":\"%63[^\"]\",\"requested_size_semantics\":\"%95[^\"]\",\"alignment_semantics\":\"%95[^\"]\",\"alignment_bytes\":%zu,\"event_count\":%u,\"alloc_events\":%u,\"free_events\":%u,\"fingerprint\":\"%16[0-9a-f]\",\"complete\":%5[^,],\"overflow\":%5[^}]}%n",
+       schema,&version,fpformat,scenario,source,requested,align_semantics,&header_align,&count,&allocs,&frees,hash_text,complete,overflow,&n)!=14||line[n]!='\n'||line[n+1]!='\0') {
+    fclose(f); fprintf(stderr,"invalid trace header\n"); return 0;
+  }
+  /* We require exporter semantics and bounded input before populating globals. */
+  if(strcmp(schema,"memoman.game-allocation-trace")||version!=2||
+     strcmp(fpformat,"fnv1a64-canonical-u64le-fields")||
+     strcmp(source,"raylib_room_stream.game_alloc")||
+     strcmp(requested,"bytes requested by game_alloc; allocator header excluded")||
+     strcmp(align_semantics,"guaranteed natural alignment of game_alloc result")||
+     header_align!=_Alignof(max_align_t)||strcmp(complete,"true")||strcmp(overflow,"false")||
+     count==0||count>MAX_GAME_TRACE_EVENTS||allocs+frees!=count||allocs!=frees||strlen(hash_text)!=16) {
+    fclose(f); fprintf(stderr,"unsupported, incomplete, or oversized trace header\n"); return 0;
+  }
+  if(strcmp(scenario,"campaign")&&strcmp(scenario,"backtrack")&&strcmp(scenario,"large_asset_churn")) {
+    fclose(f); fprintf(stderr,"unsupported trace scenario\n"); return 0;
+  }
+  (void)n;
+  char expected_hash[17]; memcpy(expected_hash,hash_text,17);
+  game_trace_count=0; game_trace_overflow=0; unsigned seen_alloc=0,seen_free=0;
+  unsigned char live[MAX_GAME_TRACE_EVENTS]={0}; uint64_t actual=1469598103934665603ull;
+  for(unsigned i=0;i<count;i++) {
+    unsigned long long seq=0,id=0,bytes=0,align=0; char op[8];
+    if(!fgets(line,sizeof(line),f)||!strchr(line,'\n')) { fclose(f); game_trace_count=0; fprintf(stderr,"truncated trace at sequence %u\n",i); return 0; }
+    in_string=0;
+    for(const char *p=line;*p;p++) {
+      if(*p=='"') { in_string=!in_string; continue; }
+      if(!in_string&&(*p=='-'||*p=='+')) { fclose(f); game_trace_count=0; fprintf(stderr,"signed numeric field at sequence %u\n",i); return 0; }
+      if(!in_string&&*p>='0'&&*p<='9') {
+        size_t digits=0; while(p[digits]>='0'&&p[digits]<='9') digits++;
+        if(digits>9) { fclose(f); game_trace_count=0; fprintf(stderr,"numeric field too large at sequence %u\n",i); return 0; }
+        p+=digits-1;
+      }
+    }
+    if(
+       sscanf(line,"{\"record_type\":\"event\",\"sequence\":%llu,\"operation\":\"%7[^\"]\",\"allocation_id\":%llu,\"requested_bytes\":%llu,\"alignment_bytes\":%llu}%n",
+       &seq,op,&id,&bytes,&align,&n)!=5||
+       line[n]!='\n'||line[n+1]!='\0'||seq!=i||id>=MAX_GAME_TRACE_EVENTS||bytes>SIZE_MAX||align>SIZE_MAX||
+       align!=header_align||
+       (strcmp(op,"alloc")&&strcmp(op,"free"))) { fclose(f); game_trace_count=0; fprintf(stderr,"invalid trace event at sequence %u\n",i); return 0; }
+    if((!strcmp(op,"alloc")&&live[id])||(!strcmp(op,"free")&&!live[id])) { fclose(f); game_trace_count=0; fprintf(stderr,"invalid allocation lifecycle at sequence %u\n",i); return 0; }
+    if(!strcmp(op,"alloc")) { live[id]=1; seen_alloc++; } else { live[id]=0; seen_free++; }
+    game_trace[i]=(game_trace_event_t){!strcmp(op,"alloc")?TRACE_ALLOC:TRACE_FREE,(uint32_t)id,(size_t)bytes,(size_t)align};
+    actual=hash_trace_u64_le(actual,game_trace[i].operation); actual=hash_trace_u64_le(actual,id);
+    actual=hash_trace_u64_le(actual,bytes); actual=hash_trace_u64_le(actual,align);
+    game_trace_count++;
+  }
+  int extra=fgetc(f); fclose(f);
+  if(extra!=EOF||seen_alloc!=allocs||seen_free!=frees) { game_trace_count=0; fprintf(stderr,"trace count/trailing-data mismatch\n"); return 0; }
+  for(unsigned i=0;i<MAX_GAME_TRACE_EVENTS;i++) if(live[i]) { game_trace_count=0; fprintf(stderr,"trace has live allocations at end\n"); return 0; }
+  char actual_text[17]; snprintf(actual_text,sizeof(actual_text),"%016llx",(unsigned long long)actual);
+  if(strcmp(actual_text,expected_hash)) { game_trace_count=0; fprintf(stderr,"trace fingerprint mismatch\n"); return 0; }
+  *fingerprint=actual;
+  return 1;
+}
+static int run_imported_trace(const char *path,unsigned start) {
+  char scenario[64]={0}; uint64_t fingerprint=0;
+  if(!load_game_trace(path,scenario,&fingerprint)) return 2;
+  const room_allocator_t order[]={ROOM_ALLOC_LIBC,ROOM_ALLOC_MEMOMAN,ROOM_ALLOC_TLSF,ROOM_ALLOC_RLSF,ROOM_ALLOC_O1HEAP};
+  trace_replay_result_t results[ROOM_ALLOC_COUNT]={{0}}; int ok[ROOM_ALLOC_COUNT]={0},all_ok=1;
+  for(unsigned i=0;i<ROOM_ALLOC_COUNT;i++) {
+    room_allocator_t backend=order[(start+i)%ROOM_ALLOC_COUNT];
+    ok[backend]=run_trace_replay_backend(backend,&results[backend]);
+    results[backend].trace_fingerprint=fingerprint;
+    all_ok=all_ok&&ok[backend];
+  }
+  printf("{\"example\":\"raylib_room_stream_trace_replay\",\"scenario\":\"%s\",\"trace_fingerprint\":\"%016llx\",\"event_count\":%u,\"rounds\":%u,\"all_ok\":%s,\"backends\":{",
+    scenario,(unsigned long long)fingerprint,game_trace_count,TRACE_REPLAY_ROUNDS,all_ok?"true":"false");
+  for(unsigned i=0;i<ROOM_ALLOC_COUNT;i++) {
+    room_allocator_t backend=order[(start+i)%ROOM_ALLOC_COUNT];
+    if(i) putchar(',');
+    printf("\"%s\":",room_allocator_name(backend)); print_trace_result(&results[backend],backend);
+  }
+  puts("}}");
+  return all_ok?0:1;
+}
 static int run_paired_benchmark(unsigned start_index,const route_scenario_t *scenario,const char *trace_export) {
   SetTraceLogLevel(LOG_NONE);
   const room_allocator_t order[]={ROOM_ALLOC_LIBC,ROOM_ALLOC_MEMOMAN,ROOM_ALLOC_TLSF,ROOM_ALLOC_RLSF,ROOM_ALLOC_O1HEAP};
@@ -1051,6 +1151,12 @@ static int run_paired_benchmark(unsigned start_index,const route_scenario_t *sce
 int main(int argc,char **argv) {
   SetTraceLogLevel(LOG_NONE);
 #ifdef ROOM_STREAM_HEADLESS
+  if(argc>1&&strcmp(argv[1],"--replay-trace")==0) {
+    if(argc<3||argc>4) { fputs("usage: --replay-trace trace.jsonl [backend-order]\n",stderr); return 2; }
+    unsigned start=0;
+    if(argc==4) { char *end=NULL; unsigned long parsed=strtoul(argv[3],&end,10); if(!end||*end||parsed>=ROOM_ALLOC_COUNT) { fputs("backend-order must be 0..4\n",stderr); return 2; } start=(unsigned)parsed; }
+    return run_imported_trace(argv[2],start);
+  }
   if (argc>1&&strcmp(argv[1],"--benchmark")==0) {
     benchmark_mode=1;
     if (argc>2) snprintf(raylib_root,sizeof(raylib_root),"%s",argv[2]);

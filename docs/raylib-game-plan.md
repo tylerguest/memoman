@@ -81,9 +81,15 @@ decoder scratch stays on libc, while the retained decoded pixel buffers are allo
 The runner can export that captured event stream with `TRACE_EXPORT=build/traces/room RUNS=1 make raylib-room-stream-bench`;
 it writes one versioned JSONL trace per scenario (schema v2). Events contain operation,
 allocation ID, requested bytes, and the natural alignment required by `game_alloc`; the fingerprint hashes
-canonical fixed-width little-endian fields. Export writes to a temporary file and renames it after a complete write. The current game
-trace contains allocate/free events only; it does not exercise realloc or over-aligned requests. Trace
-writing happens after capture and outside timed replay.
+canonical fixed-width little-endian fields. Export writes to a temporary file and renames it after a complete write.
+Replay an exported file against all configured backends with
+`build/raylib-room-stream/raylib_room_stream_benchmark --replay-trace build/traces/room.campaign.jsonl`;
+an optional backend-order argument controls the starting order. The importer rejects incomplete, malformed, or
+altered traces before initializing an allocator, and checks event order, IDs, balance, alignment, and fingerprint.
+This is file-backed replay of the existing Raylib workload, not yet a general application capture adapter.
+The trace contains allocate/free events only; it does not exercise realloc or over-aligned requests. Trace
+writing happens after capture and outside timed replay. For meaningful comparisons, keep the build, hardware,
+and arena budget the same across replays.
 
 The four decoded fixtures are Raylib's pinned `cyberpunk_street_background.png` (512×192 RGBA),
 `tiles_diffuse.png` (512×512 RGBA), `parrots.png` (512×384 RGB), and `explosion.png` (1024×1024 RGBA).
