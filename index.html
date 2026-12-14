@@ -4,11 +4,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Memoman results</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<title>Memo Man | Allocator dashboard</title>
+<script src="vendor/chart.umd.min.js"></script>
 <style>
   :root {
-    --bg: #f3f5f9; --fg: #172033; --muted: #526075; --line: #dce2ec; --card: #ffffff;
+    --bg: #f4f6fa; --fg: #172033; --muted: #526075; --line: #dce2ec; --card: #ffffff;
     --ok: #1f8a4c; --bad: #c4352b; --warn: #b7791f;
     --c1: #2f6fde; --c2: #d9622b; --c3: #2a9d8f; --c4: #8e5bd0; --c5: #b8860b;
   }
@@ -22,8 +22,11 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 2480px; margin: 0 auto; padding: 36px clamp(20px, 2vw, 52px) 64px; }
+  body { overflow-x: clip; }
+  main { width: 100%; max-width: 1600px; margin: 0 auto; padding: 24px clamp(16px, 2vw, 32px) 56px; }
   header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; }
+  .header-controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; min-width:0; }
+  .header-controls label { min-width:0; flex-wrap:wrap; }
   h1 { font-size: clamp(28px, 2vw, 44px); margin: 0 0 6px; font-weight: 700; letter-spacing: -.035em; }
   h2 { font-size: 23px; margin: 34px 0 4px; font-weight: 650; letter-spacing: -.02em; scroll-margin-top: 70px; }
   .sub { color: var(--muted); margin: 0 0 16px; }
@@ -31,7 +34,7 @@
   label { display: flex; align-items: center; gap: 10px; color: var(--muted); }
   select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line);
            border-radius: 8px; padding: 9px 12px; max-width: min(280px, 70vw); }
-  .chips { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 24px 0 16px; }
+  .chips { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:16px 0 12px; }
   .chip { display: grid; gap: 4px; border: 1px solid var(--line); background: var(--card);
           border-radius: 10px; padding: 12px 16px; color: var(--muted); }
   .chip b { font-size: 21px; font-weight: 650; color: var(--fg); font-variant-numeric: tabular-nums; }
@@ -39,29 +42,30 @@
   .bad, .chip b.bad { color: var(--bad); }
   .warn, .chip b.warn { color: var(--warn); }
   a { color: var(--c1); text-underline-offset: 3px; }
-  nav { position: sticky; top: 0; z-index: 1; display: flex; gap: 20px; overflow-x: auto;
-        padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
-  nav a { color: var(--fg); white-space: nowrap; font-weight: 600; text-decoration: none; }
+  nav { display:flex; flex-wrap:wrap; gap:8px; padding:12px 0; margin-bottom:8px; border-bottom:1px solid var(--line); }
+  nav a { color: var(--fg); white-space:normal; font-weight:600; text-decoration:none; padding:6px 9px; border-radius:7px; background:var(--card); }
   nav a:hover { color: var(--c1); text-decoration: underline; }
   .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
   .grid.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-  .grid .card { display: flex; flex-direction: column; }
+  .grid > * { min-width:0; }
+  .grid .card { display:flex; flex-direction:column; }
   .reference-charts .chart { height: clamp(260px, 23vh, 350px); }
   .card h3 { font-size: 16px; margin: 0 0 3px; font-weight: 650; }
   .card p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
   .chart { position: relative; height: clamp(220px, 19vh, 285px); margin-top: auto; }
+  .chart-empty { position:absolute; inset:0; display:grid; place-items:center; padding:18px; border:1px dashed var(--line); border-radius:8px; color:var(--muted); text-align:center; }
   @media (max-width: 1679px) {
     .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
+  @media (max-width: 900px) { .chips { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @media (max-width: 720px) {
     .grid, .grid.pair { grid-template-columns: minmax(0, 1fr); }
     .chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     h2 { scroll-margin-top: 62px; }
   }
-  table.status { border-collapse: collapse; font-size: 13px; width: 100%; }
-  table.status th, table.status td { padding: 7px 10px; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.status { border-collapse:collapse; font-size:12px; width:100%; table-layout:fixed; }
+  table.status th, table.status td { padding:7px 6px; text-align:center; border-bottom:1px solid var(--line); white-space:normal; overflow-wrap:anywhere; }
   details.card { margin: 10px 0 0; }
   details.card summary { cursor: pointer; color: var(--warn); font-weight: 600; }
   details.card table { margin-top: 8px; }
@@ -69,28 +73,132 @@
   .cell { display: inline-block; min-width: 54px; border-radius: 4px; padding: 1px 6px; font-weight: 600; }
   .cell.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); }
   .cell.bad { background: color-mix(in srgb, var(--bad) 16%, transparent); }
-  .scroll, details.card { overflow-x: auto; }
-  #status th:first-child, #status td:first-child { position: sticky; left: 0; background: var(--card); }
+  .scroll, details.card { min-width:0; max-width:100%; overflow:visible; }
+  #status th:first-child, #status td:first-child { text-align:left; }
+  canvas, pre { max-width:100%; }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; }
   #msg { color: var(--muted); margin-top: 20px; }
+  .app-tabs { display:flex; gap:8px; margin:26px 0 20px; border-bottom:1px solid var(--line); }
+  .app-tab { border:0; border-bottom:3px solid transparent; margin-bottom:-1px; padding:12px 16px; color:var(--muted); background:transparent; font:inherit; font-weight:600; cursor:pointer; }
+  .app-tab[aria-selected="true"] { color:var(--c1); border-color:var(--c1); }
+  .hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,.35fr); gap:18px; padding:20px; border:1px solid var(--line); border-radius:14px; background:var(--card); }
+  .hero h2 { margin:0 0 5px; font-size:clamp(22px,2vw,29px); }
+  .hero p { max-width:760px; margin:0; color:var(--muted); }
+  .hero-aside { border-left:1px solid var(--line); padding-left:20px; color:var(--muted); }
+  .hero-aside b { display:block; color:var(--fg); font-size:17px; margin-bottom:5px; }
+  .section-kicker { margin-top:2px; color:var(--c1); font-size:11px; font-weight:750; letter-spacing:.08em; text-transform:uppercase; }
+  .mechanism-note { margin:12px 2px 0; color:var(--muted); }
+  .mechanism-note summary { color:var(--fg); cursor:pointer; font-weight:600; }
+  .mechanism-note p { margin:8px 0 0; max-width:900px; }
+  .research-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:16px 0; }
+  .research-toolbar input, .research-form input, .research-form textarea, .research-form select { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .research-toolbar input { flex:1; min-width:220px; }
+  .research-form { display:grid; gap:10px; }
+  .research-form textarea { width:100%; min-height:190px; resize:vertical; }
+  .research-form input { width:100%; }
+  .research-actions { display:flex; flex-wrap:wrap; gap:8px; }
+  .action { border:1px solid var(--line); border-radius:8px; padding:9px 13px; color:var(--fg); background:var(--card); font:inherit; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; }
+  .action.primary { background:var(--c1); color:#fff; border-color:var(--c1); }
+  .research-layout { display:grid; grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr); gap:16px; align-items:start; }
+  .research-list { display:grid; gap:8px; }
+  .research-item { width:100%; text-align:left; cursor:pointer; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); padding:12px; }
+  .research-item.active { border-color:var(--c1); box-shadow:0 0 0 2px color-mix(in srgb,var(--c1) 18%,transparent); }
+  .research-item small, .research-meta { display:block; color:var(--muted); margin-top:4px; }
+  .browser-search { display:flex; flex-wrap:wrap; gap:8px; }
+  .browser-search input { flex:1 1 240px; min-width:0; }
+  .source-list { display:grid; gap:8px; }
+  .source-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:9px; }
+  .source-row > div { min-width:0; overflow-wrap:anywhere; }
+  .source-row small { display:block; color:var(--muted); }
+  .empty { color:var(--muted); padding:14px; border:1px dashed var(--line); border-radius:10px; }
+  .deep-dive { margin-top:16px; }
+  .deep-dive > summary { color:var(--fg); font-size:15px; padding:4px; }
+  .deep-dive-content { min-width:0; }
+  .deep-dive-content > h2:first-of-type { margin-top:22px; }
+  @media(max-width:800px){.hero,.research-layout{grid-template-columns:minmax(0,1fr)}.hero-aside{border-left:0;border-top:1px solid var(--line);padding:14px 0 0}.app-tab{padding:10px}.research-form label{align-items:stretch;flex-direction:column}.chips{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:480px){main{padding:18px 12px 40px}.chips{gap:8px;margin:14px 0}.chip{padding:10px}.chip b{font-size:17px}.grid,.grid.pair{grid-template-columns:minmax(0,1fr)}.card{padding:13px}table.status{font-size:11px}table.status th,table.status td{padding:5px 3px}}
 </style>
 </head>
 <body>
 <main>
   <header>
     <div>
-      <h1>Memoman results</h1>
-      <p class="sub">Allocator correctness, footprint, and performance by branch.</p>
+      <h1>Memo Man dashboard</h1>
+      <p class="sub">Allocator behavior, workload fit, and evidence by branch.</p>
     </div>
-    <div style="display:flex;gap:12px;align-items:center"><label>Load local benchmark files <input id="local-run" type="file" accept=".jsonl,.json,application/json,text/plain" multiple></label><label>Branch <select id="branch"></select></label></div>
+    <div class="header-controls"><label>Load results <input id="local-run" type="file" accept=".jsonl,.json,application/json,text/plain" multiple></label><label>Branch <select id="branch"></select></label></div>
   </header>
   <div class="chips" id="chips"></div>
   <details class="card" id="changes" hidden><summary></summary><table class="status" id="changes_table"></table></details>
   <div id="msg">Loading results…</div>
   <div id="content" hidden>
+    <div class="app-tabs" role="tablist" aria-label="Dashboard workspace">
+      <button class="app-tab" id="overview-tab" role="tab" aria-selected="true" aria-controls="overview-view">Overview</button>
+      <button class="app-tab" id="charts-tab" role="tab" aria-selected="false" aria-controls="charts-view" tabindex="-1">Charts &amp; comparisons</button>
+      <button class="app-tab" id="research-tab" role="tab" aria-selected="false" aria-controls="research-view">Research library</button>
+    </div>
+    <section id="overview-view" role="tabpanel" aria-labelledby="overview-tab">
+    <div class="hero">
+      <div><div class="section-kicker">Current snapshot</div><h2 id="overview-run-title">Memo Man at a glance</h2>
+        <p id="overview-run-summary">Load benchmark data to see the latest correctness and performance status.</p></div>
+      <div class="hero-aside"><b>Where it fits</b><span>Bounded, caller-owned memory for real-time workloads. Compare latency, usable capacity, and memory shape together.</span></div>
+    </div>
+    <p class="sub" style="margin:12px 2px 0">For a quick read: correctness comes first; compare paired allocator speed with equal-budget capacity and single-call tails.</p>
+    <details class="mechanism-note"><summary>How Memo Man finds and reuses memory</summary><p>Requests map into two-level size classes. Bitmaps skip empty classes, a free-list block is selected and split when useful, and freeing immediately merges adjacent blocks. Alignment padding, class granularity, and control-structure size affect usable capacity, so compare those alongside latency.</p></details>
+    </section>
+    <section id="research-view" role="tabpanel" aria-labelledby="research-tab" hidden>
+      <div class="hero"><div><div class="section-kicker">Research workspace</div><h2>Keep the evidence close to the experiments.</h2>
+        <p>Save use-case notes, design papers, benchmark observations, and follow-up questions. Notes and imported text stay in this browser; source links open in a new browser tab.</p></div>
+        <div class="hero-aside"><b>Local research library</b><span id="research-count">No saved documents yet.</span></div></div>
+      <div class="card" style="margin-top:16px">
+        <h3>Find a paper or use case</h3><p>Search the web in a new tab, or save a source URL with a research note.</p>
+        <form id="web-search" class="browser-search"><input id="web-query" type="search" placeholder="Search allocator use cases, papers, or benchmarks" aria-label="Web search query"><button class="action primary" type="submit">Search the web</button></form>
+      </div>
+      <div class="research-toolbar">
+        <button class="action primary" id="new-research">New document</button>
+        <label class="action" for="research-import" style="cursor:pointer">Import text / Markdown</label><input id="research-import" type="file" accept=".md,.markdown,.txt,text/plain,text/markdown" hidden>
+        <button class="action" id="export-research">Export library</button>
+        <input id="research-filter" type="search" placeholder="Filter saved documents" aria-label="Filter research documents">
+      </div>
+      <div class="research-layout">
+        <div class="card"><h3>Saved documents</h3><p>Notes, findings, and imported text files</p><div class="research-list" id="research-list"></div></div>
+        <div class="card"><form class="research-form" id="research-form">
+          <label>Title<input id="research-title" maxlength="140" placeholder="e.g. Allocation patterns in game engines" required></label>
+          <label>Kind<select id="research-kind"><option>Use case</option><option>Paper</option><option>Benchmark</option><option>Design note</option><option>Open question</option></select></label>
+          <label>Source URL<input id="research-url" type="url" placeholder="https://…"></label>
+          <label>Tags<input id="research-tags" placeholder="real-time, fragmentation, embedded"></label>
+          <label>Notes / document text<textarea id="research-body" placeholder="Capture the claim, workload, allocator behavior, and what to measure in Memo Man…"></textarea></label>
+          <div class="research-actions"><button class="action primary" type="submit">Save document</button><button class="action" type="button" id="delete-research">Delete</button><a class="action" id="open-research-source" href="#" target="_blank" rel="noopener noreferrer" hidden>Open source</a></div>
+          <p class="research-meta" id="research-saved-status">Research data is stored in this browser only.</p>
+        </form></div>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>Reading list</h3><p>Open saved source pages in your browser and keep your takeaways in the document above.</p><div class="source-list" id="research-sources"></div></div>
+    </section>
+    <section id="charts-view" role="tabpanel" aria-labelledby="charts-tab" hidden>
+    <p class="sub" id="charts-data-notice" hidden>No benchmark dataset is loaded. Use “Load results” above to open a local JSONL file.</p>
+    <section class="core-results" aria-labelledby="core-results-title">
+      <h2 id="core-results-title">Allocator fit at a glance</h2>
+      <p class="sub">Compare request speed, alignment overhead, equal-budget capacity, sampled latency tails, and one bounded game-style workload. A useful fit depends on your request pattern and memory budget.</p>
+      <div class="grid pair reference-charts">
+        <div class="card"><h3>Plain malloc/free</h3><p>Median allocate/free pair cost by request size.</p><div class="chart"><canvas id="ref-natural" role="img" aria-label="Plain malloc/free"></canvas></div></div>
+        <div class="card"><h3>Mixed alignment</h3><p>Median pair cost across request sizes and alignments.</p><div class="chart"><canvas id="ref-mixed" role="img" aria-label="Mixed alignment"></canvas></div></div>
+        <div class="card"><h3>Usable capacity</h3><p>Share of an equal total memory budget handed out before allocation failure.</p><div class="chart"><canvas id="ref-capacity" role="img" aria-label="Usable capacity"></canvas></div></div>
+        <div class="card"><h3>Single allocation latency</h3><p>Sampled percentiles during sustained churn; host timing, not WCET.</p><div class="chart"><canvas id="ref-tail" role="img" aria-label="Single allocation latency"></canvas></div></div>
+        <div class="card">
+          <h3>Scene frame work (µs)</h3>
+          <p id="scene_stream_summary">A deterministic scene-stream workload keeps assets resident while loading and releasing pooled scenes. Both allocators use the same fixed budget. Application time is context, not allocator-only latency.</p>
+          <div class="chart"><canvas id="scene_stream_frames"></canvas></div>
+        </div>
+      </div>
+      <p class="sub">Host tail percentiles are sampled observations, not hard real-time WCET. Open advanced diagnostics for fragmentation, footprint, path probes, and other workload traces.</p>
+    </section>
+    <details class="card deep-dive" id="advanced-results">
+      <summary>Advanced diagnostics and workload comparisons</summary>
+      <div class="deep-dive-content">
     <nav aria-label="Results sections">
       <a href="#correctness">Correctness</a>
       <a href="#memory">Footprint and fragmentation</a>
-      <a href="#comparison">rlsf comparison</a>
+      <a href="#comparison">Allocator comparison</a>
       <a href="#speed">Speed</a>
       <a href="#latency">Latency</a>
       <a href="#experiments">Allocator experiments</a>
@@ -122,13 +230,13 @@
     </div>
 
     <h2 id="comparison">Footprint against rlsf</h2>
-    <p class="sub">From <code>make bench-compare</code> (REVIEW.md scorecard). Deterministic per compiler; memoman solid, rlsf dashed.
+    <p class="sub">From <code>make bench-compare</code> and summarized in <code>ROADMAP.md</code>. Deterministic per compiler; memoman solid, rlsf dashed.
       memoman layout: <code id="mm_flags">default</code>, chosen to match rlsf's <code>Tlsf&lt;u16, u16, 12, 16&gt;</code> (both size classes for ~128 KiB blocks).</p>
     <div class="grid">
       <div class="card"><h3>Code size, x86-64 (bytes)</h3><p>linked for init + allocate + free, -O2 (G3 target ≤ 1.4× rlsf)</p><div class="chart"><canvas id="cmp_code"></canvas></div></div>
       <div class="card"><h3>Code size, wasm32 (bytes)</h3><p>the same on wasm32 with a static libc (G3 target ≤ 1.4× rlsf)</p><div class="chart"><canvas id="cmp_code_wasm"></canvas></div></div>
       <div class="card"><h3>Control structure (bytes)</h3><p>64-bit, inside the arena (G2 target ≤ 2 KiB)</p><div class="chart"><canvas id="cmp_ctl"></canvas></div></div>
-      <div class="card"><h3>Usable capacity (%)</h3><p>70 KiB arena filled before the first failure, per request size (G2 target ≥ 94)</p><div class="chart"><canvas id="cmp_fill"></canvas></div></div>
+      <div class="card"><h3>Usable capacity (%)</h3><p>Share of the equal 70 KiB total budget handed out before failure; rlsf external control is deducted from its pool (G2 target ≥ 94)</p><div class="chart"><canvas id="cmp_fill"></canvas></div></div>
     </div>
 
     <h2 id="speed">Speed against rlsf</h2>
@@ -155,17 +263,20 @@
       <div class="card scroll"><h3>Latest paired allocator comparison</h3><p>Median across runs, in TSC ticks. O1Heap does not guarantee 32-byte alignment.</p><table class="status" id="experiment_comparison"></table></div>
       <div class="card scroll"><h3>Capacity with equal total budgets</h3><p>Percentage of the 70 KiB budget handed out before the first failure.</p><table class="status" id="experiment_capacity"></table></div>
       <div class="card scroll"><h3>Alignment and block selection</h3><p>16-byte and 32-byte candidates evaluated on the same heap states.</p><table class="status" id="experiment_choices"></table></div>
+      <div class="card scroll"><h3>Scene-stream layout trial</h3><p>Five repeated runs per layout; entries are Memoman/TLSF latency ratios. Below 1.0 means Memoman was faster. Small differences are host-sensitive.</p><table class="status" id="scene_layout_trials"></table></div>
     </div>
     <details class="card scroll"><summary>Paired optimization results</summary><p>Baseline and candidate medians in TSC ticks. Wins count pairs where the candidate was faster.</p><table class="status" id="experiment_ab"></table></details>
+    <details class="card scroll"><summary>Experimental build-profile linked text</summary><p>Linked text bytes from the fixed size probe; timing and footprint are measured separately.</p><table class="status" id="experiment_profile_footprint"></table></details>
     <details class="card scroll"><summary>Allocation tail by path</summary><p>Replay timings include timer overhead. Counts at and above p99 are reported separately.</p><table class="status" id="experiment_tail"></table></details>
     <details class="card scroll"><summary>Current allocator gaps and diagnostics</summary>
-      <p>Targeted follow-up probes. Tail measurements use seven paired runs on CPU 2; footprint attribution uses native builds and is sensitive to compiler inlining.</p>
+      <p>Targeted follow-up probes. The 32-byte alignment trial uses 12 paired runs on CPU 2; tail results remain quantized at the host's TSC step. Footprint attribution uses native builds and is sensitive to compiler inlining.</p>
       <h3>Tail latency by request size and alignment</h3><table class="status" id="diagnostic_tail"></table>
       <h3>Native linked code attribution</h3><table class="status" id="diagnostic_footprint"></table>
       <h3>Capacity probes</h3><p>Counts before failure for uniform fills; otherwise largest successful request from the listed sweep. Fragmentation patterns were run for Memoman, rlsf, and Conte TLSF; O1Heap’s fixed block-size behavior was excluded.</p><table class="status" id="diagnostic_capacity"></table>
-      <h3>32-byte base-alignment trial</h3><p><code>MEMOMAN_ALIGN=32</code> removes the padded path for 32-byte requests. It lowered the paired 32-byte and mixed costs, with a small natural-alignment change; the tables include capacity and linked-code tradeoffs.</p>
+      <h3>32-byte base-alignment trial</h3><p><code>MEMOMAN_ALIGN=32</code> removes the padded path for 32-byte requests. Updated 12-run paired results show the fixed-32 B win persists; natural-alignment speed is essentially unchanged. The tail remains timer-quantized, and broad capacity costs are listed below. This supports an optional aligned-workload profile, not a default change.</p>
       <table class="status" id="diagnostic_layout"></table>
       <h4>Capacity</h4><table class="status" id="diagnostic_layout_capacity"></table>
+      <h4>Broad capacity under equal total budget</h4><table class="status" id="diagnostic_layout_capacity_ranges"></table>
       <h4>Linked code size (bytes)</h4><table class="status" id="diagnostic_layout_footprint"></table>
     </details>
     <details class="card scroll"><summary>Controlled alignment and rlsf fixtures</summary><table class="status" id="experiment_alignment"></table><pre id="experiment_rlsf"></pre></details>
@@ -182,9 +293,9 @@
     </div>
 
     <h2 id="scene-stream">Bounded scene streaming</h2>
-    <p class="sub" id="scene_stream_summary">A deterministic game-style workload keeps CPU-side assets alive while loading and releasing separately pooled scenes. Memoman and Conte TLSF use the same fixed budget.</p>
+    <p class="sub">Additional scene memory, transition, and fragmentation diagnostics.</p>
     <div class="grid pair">
-      <div class="card"><h3>Frame work (µs)</h3><p>p50, p95, and p99 for frame allocations, object updates, and cleanup.</p><div class="chart"><canvas id="scene_stream_frames"></canvas></div></div>
+
       <div class="card"><h3>Scene transitions (µs)</h3><p>Scene object load/unload and attach/detach of the scene pool.</p><div class="chart"><canvas id="scene_stream_transitions"></canvas></div></div>
       <div class="card"><h3>Peak live memory (KiB)</h3><p>Requested bytes versus allocator block bytes, excluding the reserved control buffers.</p><div class="chart"><canvas id="scene_stream_memory"></canvas></div></div>
       <div class="card"><h3>Free space shape</h3><p>Smallest observed largest-free-block / total-free-bytes ratio after churn; 1.0 means one free block.</p><div class="chart"><canvas id="scene_stream_shape"></canvas></div></div>
@@ -220,11 +331,11 @@
     </div>
 
     <h2 id="room-stream">Raylib room streaming</h2>
-    <p class="sub" id="raylib_room_stream_summary">A deterministic headless room route compares libc with Memoman, Conte TLSF, and O1Heap. The pool allocators each receive a fresh 16 MiB arena by default; libc is unbounded.</p>
+    <p class="sub" id="raylib_room_stream_summary">Three deterministic headless room routes compare libc with Memoman, Conte TLSF, RLSF, and O1Heap. The bounded allocators share a 16 MiB budget; libc is unbounded. Structural capacity and validation metrics appear only where each backend exposes them.</p>
     <div class="grid pair">
       <div class="card"><h3>Room load p50 (ms)</h3><p>File read, image decode, selected-backend pixel copy, and parsed room allocations.</p><div class="chart"><canvas id="raylib_room_stream_load"></canvas></div></div>
       <div class="card"><h3>Transition p50 (ms)</h3><p>Load the incoming room while the prior room remains resident, then release the prior resources.</p><div class="chart"><canvas id="raylib_room_stream_transition"></canvas></div></div>
-      <div class="card"><h3>Peak retained CPU memory (MiB)</h3><p>Requested bytes and allocator-reported usage/capacity. Pool allocators share the reported arena size; libc is unbounded.</p><div class="chart"><canvas id="raylib_room_stream_memory"></canvas></div></div>
+      <div class="card"><h3>Peak retained CPU memory (MiB)</h3><p>Requested bytes and allocator-reported used blocks. RLSF does not expose those structural metrics; its values are unavailable, not zero.</p><div class="chart"><canvas id="raylib_room_stream_memory"></canvas></div></div>
       <div class="card"><h3>Allocator call tails (µs)</h3><p>p50, p95, and p99 for game-owned allocation/free calls; image decoder scratch uses libc in both modes.</p><div class="chart"><canvas id="raylib_room_stream_allocator"></canvas></div></div>
       <div class="card"><h3>Trace replay allocations (µs)</h3><p>Captured game allocation sizes and lifetimes replayed in memory; excludes room loading, file I/O, and image decoding.</p><div class="chart"><canvas id="raylib_room_trace_alloc"></canvas></div></div>
       <div class="card"><h3>Trace replay frees (µs)</h3><p>Per-free latency from the same captured route, replayed repeatedly per backend.</p><div class="chart"><canvas id="raylib_room_trace_free"></canvas></div></div>
@@ -233,26 +344,14 @@
       <h2 id="measured-performance">Measured performance</h2>
       <p class="sub">Reference benchmarks from the README. These results stay fixed when you switch branches. Select a legend entry to toggle its series.</p>
       <div class="grid pair reference-charts">
-        <div class="card">
-          <h3>Plain malloc/free</h3><p>Median pair cost by request size. Hover for p10 and p90.</p>
-          <div class="chart"><canvas id="ref-natural" role="img" aria-label="Plain malloc/free"></canvas></div>
-        </div>
-        <div class="card">
-          <h3>Mixed alignment</h3><p>Median pair cost by request size. Hover for p10 and p90.</p>
-          <div class="chart"><canvas id="ref-mixed" role="img" aria-label="Mixed alignment"></canvas></div>
-        </div>
+
+
         <div class="card">
           <h3>Cost by alignment</h3><p>Mean of the request-range medians. An asterisk marks allocators that ignore the requested alignment.</p>
           <div class="chart"><canvas id="ref-align" role="img" aria-label="Cost by alignment"></canvas></div>
         </div>
-        <div class="card">
-          <h3>Usable capacity</h3><p>Share of the arena filled before the first allocation failure.</p>
-          <div class="chart"><canvas id="ref-capacity" role="img" aria-label="Usable capacity"></canvas></div>
-        </div>
-        <div class="card">
-          <h3>Single allocation latency</h3><p>Percentiles during churn.</p>
-          <div class="chart"><canvas id="ref-tail" role="img" aria-label="Single allocation latency"></canvas></div>
-        </div>
+
+
         <div class="card">
           <h3>Code size on x86-64</h3><p>Linked bytes for initialization, allocation, and free.</p>
           <div class="chart"><canvas id="ref-size" role="img" aria-label="Code size on x86-64"></canvas></div>
@@ -263,6 +362,9 @@
         </div>
       </div>
     </section>
+      </div>
+    </details>
+    </section>
   </div>
 </main>
 <script>
@@ -271,6 +373,27 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const COLORS = ["--c1", "--c2", "--c3", "--c4", "--c5"].map(css);
 const charts = [];
 let runs = [];
+
+const lineHoverFocusPlugin = {
+  id: "lineHoverFocus",
+  afterEvent(chart, args) {
+    if (chart.config.type !== "line" || !["mousemove", "mouseout"].includes(args.event.type)) return;
+    const active = args.event.type === "mouseout" ? [] : chart.getElementsAtEventForMode(
+      args.event.native, "nearest", {intersect: false, axis: "xy"}, false);
+    const next = active[0]?.datasetIndex ?? null;
+    if (next === chart.$hoverFocusDataset) return;
+    chart.$hoverFocusDataset = next;
+    args.changed = true;
+  },
+  beforeDatasetDraw(chart, args) {
+    if (chart.$hoverFocusDataset == null) return;
+    chart.ctx.save();
+    chart.ctx.globalAlpha = args.index === chart.$hoverFocusDataset ? 1 : 0.14;
+  },
+  afterDatasetDraw(chart) {
+    if (chart.$hoverFocusDataset != null) chart.ctx.restore();
+  },
+};
 
 const ex = (run, name) => run.examples.find((e) => e.example === name) || null;
 const get = (obj, path) => path.split(".").reduce((o, k) => (o == null ? null : o[k]), obj);
@@ -284,6 +407,15 @@ const label = (r) => {
 
 function lineChart(id, series, opts = {}) {
   const el = document.getElementById(id);
+  const hasValues = series.some((item) => runs.some((run) => {
+    const value = item.value(run);
+    return typeof value === "number" && Number.isFinite(value);
+  }));
+  if (!hasValues) {
+    showChartEmpty(el, "No measurements in the selected runs. Load matching local results to populate this chart.");
+    return;
+  }
+  clearChartEmpty(el);
   const data = {
     labels: runs.map(label),
     datasets: series.map((s, i) => ({
@@ -295,8 +427,10 @@ function lineChart(id, series, opts = {}) {
       borderWidth: 2, pointRadius: 2.5, pointHoverRadius: 5, tension: 0, spanGaps: true,
     })),
   };
-  charts.push(new Chart(el, {
+  try {
+    charts.push(new Chart(el, {
     type: "line", data,
+    plugins: [lineHoverFocusPlugin],
     options: {
       responsive: true, maintainAspectRatio: false, animation: false,
       interaction: { mode: "index", intersect: false },
@@ -316,7 +450,26 @@ function lineChart(id, series, opts = {}) {
         } },
       },
     },
-  }));
+    }));
+  } catch (error) {
+    showChartEmpty(el, `Could not render this chart: ${error.message}`);
+  }
+}
+
+function showChartEmpty(canvas, message) {
+  canvas.hidden = true;
+  let empty = canvas.parentElement.querySelector(".chart-empty");
+  if (!empty) {
+    empty = document.createElement("div");
+    empty.className = "chart-empty";
+    canvas.after(empty);
+  }
+  empty.textContent = message;
+}
+
+function clearChartEmpty(canvas) {
+  canvas.hidden = false;
+  canvas.parentElement.querySelector(".chart-empty")?.remove();
 }
 
 let experimentSnapshot;
@@ -332,9 +485,10 @@ function renderTlsfPathResults() {
   if (!latest) {
     summary.textContent = "Load build/tlsf-path-bench/memoman-paths.jsonl to inspect controlled Memoman paths. Values include timer overhead.";
     table.innerHTML = "<tr><td>Load a focused TLSF path JSONL result to show fixture measurements.</td></tr>";
-    charts.push(new Chart(canvas, {type:"bar",data:{labels:[],datasets:[]},options:{responsive:true,maintainAspectRatio:false,animation:false}}));
+    showChartEmpty(canvas, "No focused path results loaded. Choose the TLSF path JSONL file above.");
     return;
   }
+  clearChartEmpty(canvas);
   const first = rows[0] || {};
   summary.textContent = `${pathRuns.length} focused run group(s), ${rows.length} cases; ${first.rounds || 0} rounds × ${first.samples_per_round || 0} samples per record. ` +
     `Timer pair p50/p99: ${first.timer_pair_p50_ns ?? "n/a"}/${first.timer_pair_p99_ns ?? "n/a"} ns. ` +
@@ -342,7 +496,7 @@ function renderTlsfPathResults() {
   table.innerHTML = "<tr><th>suite</th><th>backend</th><th>operation</th><th>state</th><th>p50 ns</th><th>p99 ns</th><th>max ns</th><th>calls / batch</th></tr>" +
     rows.map((r) => `<tr><td>${esc(r.suite)}</td><td>${esc(r.backend)}</td><td>${esc(r.operation)}</td><td>${esc(r.fixture_state)}</td><td>${Number(r.p50_ns).toLocaleString()}</td>` +
       `<td>${Number(r.p99_ns).toLocaleString()}</td><td>${Number(r.max_ns).toLocaleString()}</td><td>${Number(r.batch_size).toLocaleString()}</td></tr>`).join("");
-  charts.push(new Chart(canvas, {
+  try { charts.push(new Chart(canvas, {
     type:"bar",
     data:{
       labels:rows.map((r)=>`${r.backend || "allocator"} · ${r.operation}`),
@@ -360,7 +514,9 @@ function renderTlsfPathResults() {
         return `batch=${row.batch_size}; includes timer overhead`;
       }}}},
     },
-  }));
+  })); } catch (error) {
+    showChartEmpty(canvas, `Could not render focused path chart: ${error.message}`);
+  }
 }
 
 function renderTlsfProfileResults() {
@@ -370,15 +526,16 @@ function renderTlsfProfileResults() {
   const canvas = document.getElementById("tlsf_profile_counts");
   if (!rows.length) {
     table.innerHTML = "<tr><td>Load memoman-churn-profile.jsonl with the other focused results.</td></tr>";
-    charts.push(new Chart(canvas, {type:"bar",data:{labels:[],datasets:[]},options:{responsive:true,maintainAspectRatio:false,animation:false}}));
+    showChartEmpty(canvas, "No instrumented churn profile loaded. Choose memoman-churn-profile.jsonl above.");
     return;
   }
+  clearChartEmpty(canvas);
   const labelFor = (r) => `${r.align} B · ${r.min}–${r.max} B`;
   table.innerHTML = "<tr><th>range</th><th>attempts</th><th>failures</th><th>padded</th><th>padding B</th><th>splits</th><th>higher tier</th><th>coalesce 0/1/2</th></tr>" +
     rows.map((r) => `<tr><td>${labelFor(r)}</td><td>${Number(r.attempts).toLocaleString()}</td><td>${Number(r.failures).toLocaleString()}</td>` +
       `<td>${Number(r.padded).toLocaleString()}</td><td>${Number(r.padding_bytes).toLocaleString()}</td><td>${Number(r.splits).toLocaleString()}</td>` +
       `<td>${Number(r.higher_tier).toLocaleString()}</td><td>${(r.coalesces || []).map((x)=>Number(x).toLocaleString()).join(" / ")}</td></tr>`).join("");
-  charts.push(new Chart(canvas, {
+  try { charts.push(new Chart(canvas, {
     type:"bar",data:{labels:rows.map(labelFor),datasets:[
       {label:"padded",data:rows.map((r)=>r.padded),backgroundColor:COLORS[0]},
       {label:"splits",data:rows.map((r)=>r.splits),backgroundColor:COLORS[1]},
@@ -387,14 +544,16 @@ function renderTlsfProfileResults() {
     ]},options:{indexAxis:"y",responsive:true,maintainAspectRatio:false,animation:false,
       scales:{x:{beginAtZero:true,ticks:{color:css("--muted")},grid:{color:css("--line")}},y:{ticks:{color:css("--muted")},grid:{color:css("--line")}}},
       plugins:{legend:{labels:{color:css("--fg")}}}},
-  }));
+  })); } catch (error) {
+    showChartEmpty(canvas, `Could not render churn profile chart: ${error.message}`);
+  }
 }
 
 function renderStatus() {
   const t = document.getElementById("status");
   const rows = [["drop_arena", (m) => m.drop_arena], ["recreate", (m) => m.recreate]];
   for (const n of [1, 2, 4, 8]) rows.push([`threads ${n}`, (m) => (m.threads || []).find((x) => x.n === n)?.status]);
-  const recent = runs.slice(-20);
+  const recent = runs.slice(-5);
   let html = "<tr><th>scenario</th>" + recent.map((r) =>
     `<th><a href="${esc(r.run.run_url || "#")}" title="${esc(r.run.message)}">${label(r)}</a></th>`).join("") + "</tr>";
   for (const [name, fn] of rows) {
@@ -430,7 +589,6 @@ function renderChanges() {
 
 function renderChips() {
   const r = runs[runs.length - 1];
-  const m = ex(r, "multi_heap");
   const errs = errorsOf(r);
   const chip = (k, v, cls) => `<span class="chip">${k}<b class="${cls}">${v}</b></span>`;
   document.getElementById("chips").innerHTML = [
@@ -439,9 +597,6 @@ function renderChips() {
     chip(r.run.check ? "make check" : r.run.tests ? "unit tests" : "CI", esc(r.run.check || r.run.tests || "not run"),
          !r.run.check && !r.run.tests ? "" : (r.run.check || r.run.tests) === "success" ? "ok" : "bad"),
     chip("Integrity errors", errs, errs ? "bad" : "ok"),
-    chip("multi_heap", !m ? "n/a" : m.all_ok ? "all ok" : "failing", !m ? "" : m.all_ok ? "ok" : "bad"),
-    chip("Stable metrics changed", r.run.changes ? r.run.changes.length : "n/a",
-         r.run.changes && r.run.changes.length ? "warn" : ""),
     chip("Runs on branch", runs.length, ""),
   ].join("");
 }
@@ -455,6 +610,9 @@ function render(branch) {
   renderStatus();
   renderTlsfPathResults();
   renderTlsfProfileResults();
+  const newest = runs[runs.length - 1];
+  document.getElementById("overview-run-title").textContent = errorsOf(newest) === 0 ? "Correctness is clean" : "Correctness needs review";
+  document.getElementById("overview-run-summary").textContent = `Latest run ${String(newest.run.commit || "local").slice(0, 7)} · ${(newest.run.date || "date unavailable").slice(0, 10)}. Expand the report for speed, capacity, fragmentation, and workload results.`;
 
   lineChart("errors", [{ label: "errors", value: errorsOf }]);
   lineChart("mh_ops", [1, 2, 4, 8].map((n) => ({
@@ -580,10 +738,17 @@ function render(branch) {
       const snapshots=phaseStream?.[backend]?.phase_snapshots?.filter((s)=>s.phase===phase && s.free_bytes>0) || [];
       return snapshots.length?snapshots.reduce((sum,s)=>sum+s.largest_free_bytes/s.free_bytes,0)/snapshots.length:null;
     };
-    charts.push(new Chart(phaseCanvas,{type:"line",data:{labels:phaseLabels,datasets:[
-      {label:"Memoman",data:phaseNames.map((p)=>phaseMean("memoman",p)),borderColor:COLORS[0],backgroundColor:COLORS[0],borderWidth:2,pointRadius:3,tension:0},
-      {label:"Conte TLSF",data:phaseNames.map((p)=>phaseMean("tlsf",p)),borderColor:COLORS[1],backgroundColor:COLORS[1],borderDash:[5,4],borderWidth:2,pointRadius:3,tension:0},
+    const phaseData=["memoman","tlsf"].map((backend)=>phaseNames.map((phase)=>phaseMean(backend,phase)));
+    if (!phaseData.some((values)=>values.some((value)=>Number.isFinite(value)))) {
+      showChartEmpty(phaseCanvas,"No phase snapshots in the selected scene-stream results.");
+    } else {
+    clearChartEmpty(phaseCanvas);
+    try { charts.push(new Chart(phaseCanvas,{type:"line",plugins:[lineHoverFocusPlugin],data:{labels:phaseLabels,datasets:[
+      {label:"Memoman",data:phaseData[0],borderColor:COLORS[0],backgroundColor:COLORS[0],borderWidth:2,pointRadius:3,tension:0},
+      {label:"Conte TLSF",data:phaseData[1],borderColor:COLORS[1],backgroundColor:COLORS[1],borderDash:[5,4],borderWidth:2,pointRadius:3,tension:0},
     ]},options:{responsive:true,maintainAspectRatio:false,animation:false,scales:{x:{ticks:{color:css("--muted")},grid:{color:css("--line")}},y:{min:0,max:1,ticks:{color:css("--muted")},grid:{color:css("--line")}}},plugins:{legend:{labels:{color:css("--fg"),boxWidth:18,boxHeight:4,padding:14}}}}}));
+    } catch(error) { showChartEmpty(phaseCanvas,`Could not render phase chart: ${error.message}`); }
+    }
   }
   if (latestStream) {
     document.getElementById("scene_stream_summary").textContent=
@@ -742,55 +907,89 @@ function render(branch) {
     {label:"libc",value:roomMetric("baseline","load_time_ns.p50",1e6)},
     {label:"Memoman",value:roomMetric("memoman","load_time_ns.p50",1e6)},
     {label:"Conte TLSF",value:roomMetric("conte_tlsf","load_time_ns.p50",1e6)},
+    {label:"RLSF",value:roomMetric("rlsf","load_time_ns.p50",1e6)},
     {label:"O1Heap",value:roomMetric("o1heap","load_time_ns.p50",1e6)},
   ],{zero:false});
   lineChart("raylib_room_stream_transition",[
     {label:"libc",value:roomMetric("baseline","transition_time_ns.p50",1e6)},
     {label:"Memoman",value:roomMetric("memoman","transition_time_ns.p50",1e6)},
     {label:"Conte TLSF",value:roomMetric("conte_tlsf","transition_time_ns.p50",1e6)},
+    {label:"RLSF",value:roomMetric("rlsf","transition_time_ns.p50",1e6)},
     {label:"O1Heap",value:roomMetric("o1heap","transition_time_ns.p50",1e6)},
   ],{zero:false});
   lineChart("raylib_room_stream_memory",[
     {label:"libc requested",value:roomMetric("baseline","peak_live_requested_bytes",1048576)},
     {label:"Memoman requested",value:roomMetric("memoman","peak_live_requested_bytes",1048576)},
     {label:"Conte TLSF requested",value:roomMetric("conte_tlsf","peak_live_requested_bytes",1048576)},
+    {label:"RLSF requested",value:roomMetric("rlsf","peak_live_requested_bytes",1048576)},
     {label:"O1Heap requested",value:roomMetric("o1heap","peak_live_requested_bytes",1048576)},
-    ...["memoman","conte_tlsf","o1heap"].map((b)=>({label:`${b} used`,value:roomMetric(b,"peak_used_block_bytes",1048576),dash:true})),
+    ...["memoman","conte_tlsf","rlsf","o1heap"].map((b)=>({label:`${b} used`,value:roomMetric(b,"peak_used_block_bytes",1048576),dash:true})),
     {label:"Arena budget",value:(r)=>{const w=roomStream(r);return !w?null:w.arena_bytes/1048576;}},
   ]);
   lineChart("raylib_room_stream_allocator",["p50","p95","p99"].flatMap((p,i)=>[
     {label:`libc ${p}`,value:roomMetric("baseline",`allocator_call_ns.${p}`,1e3),color:i},
     {label:`Memoman ${p}`,value:roomMetric("memoman",`allocator_call_ns.${p}`,1e3),color:i,dash:true},
     {label:`TLSF ${p}`,value:roomMetric("conte_tlsf",`allocator_call_ns.${p}`,1e3),color:i},
+    {label:`RLSF ${p}`,value:roomMetric("rlsf",`allocator_call_ns.${p}`,1e3),color:i},
     {label:`O1Heap ${p}`,value:roomMetric("o1heap",`allocator_call_ns.${p}`,1e3),color:i,dash:true},
   ]),{zero:false});
   lineChart("raylib_room_trace_alloc",["p50","p95","p99","max"].flatMap((p,i)=>[
     {label:`libc ${p}`,value:traceMetric("baseline",`allocation_time_ns.${p}`,1e3),color:i},
     {label:`Memoman ${p}`,value:traceMetric("memoman",`allocation_time_ns.${p}`,1e3),color:i,dash:true},
     {label:`TLSF ${p}`,value:traceMetric("conte_tlsf",`allocation_time_ns.${p}`,1e3),color:i},
+    {label:`RLSF ${p}`,value:traceMetric("rlsf",`allocation_time_ns.${p}`,1e3),color:i},
     {label:`O1Heap ${p}`,value:traceMetric("o1heap",`allocation_time_ns.${p}`,1e3),color:i,dash:true},
   ]),{zero:false});
   lineChart("raylib_room_trace_free",["p50","p95","p99","max"].flatMap((p,i)=>[
     {label:`libc ${p}`,value:traceMetric("baseline",`free_time_ns.${p}`,1e3),color:i},
     {label:`Memoman ${p}`,value:traceMetric("memoman",`free_time_ns.${p}`,1e3),color:i,dash:true},
     {label:`TLSF ${p}`,value:traceMetric("conte_tlsf",`free_time_ns.${p}`,1e3),color:i},
+    {label:`RLSF ${p}`,value:traceMetric("rlsf",`free_time_ns.${p}`,1e3),color:i},
     {label:`O1Heap ${p}`,value:traceMetric("o1heap",`free_time_ns.${p}`,1e3),color:i,dash:true},
   ]),{zero:false});
   const latestRoomStream=roomStream(runs[runs.length-1]);
   if(latestRoomStream){
-    const b=latestRoomStream.baseline||{},m=latestRoomStream.memoman||{},t=latestRoomStream.conte_tlsf||{},o=latestRoomStream.o1heap||{};
+    const b=latestRoomStream.baseline||{},m=latestRoomStream.memoman||{},t=latestRoomStream.conte_tlsf||{},r=latestRoomStream.rlsf||{},o=latestRoomStream.o1heap||{};
+    const validationLabel=(x)=>x.validation_ok==null?"N/A":x.validation_ok?"PASS":"FAIL";
+    const pairMetric=latestRoomStream.paired_latency_deltas?.metrics?.allocation_time_ns?.p50;
+    const pairText=pairMetric?.ci95_median_delta
+      ? `MemoMan−Conte alloc p50 Δ ${pairMetric.median_delta} ns (95% CI ${pairMetric.ci95_median_delta[0]}…${pairMetric.ci95_median_delta[1]} ns)`
+      : `MemoMan−Conte alloc p50 CI unavailable (${latestRoomStream.paired_runs||1} paired run(s))`;
+    const environment=latestRoomStream.environment||{};
+    const clipEnvironment=(value,max)=>{
+      const text=String(value??"N/A");
+      return text.length>max?`${text.slice(0,max-1)}…`:text;
+    };
+    const environmentText=`Environment ${clipEnvironment(environment.os,52)} / ${clipEnvironment(environment.machine,16)}; `+
+      `CPU ${clipEnvironment(environment.cpu_model,64)}; `+
+      `${clipEnvironment(environment.compiler,18)} ${clipEnvironment(environment.compiler_version,64)}; `+
+      `${clipEnvironment(environment.compiler_flags_release,72)} (${clipEnvironment(environment.build_type,12)})`;
+    const firstFailures=[
+      ["MemoMan",latestRoomStream.trace_replay?.memoman?.first_failure],
+      ["Conte TLSF",latestRoomStream.trace_replay?.conte_tlsf?.first_failure],
+      ["RLSF",latestRoomStream.trace_replay?.rlsf?.first_failure],
+      ["O1Heap",latestRoomStream.trace_replay?.o1heap?.first_failure],
+      ["libc",latestRoomStream.trace_replay?.baseline?.first_failure],
+    ].filter(([,failure])=>failure!=null);
+    const failureText=firstFailures.length
+      ? ` First replay failure(s): ${firstFailures.map(([backend,f])=>`${backend}: ${f.class||"unknown"}, trace ${f.trace_fingerprint||"N/A"}, round ${f.round??"N/A"}/event ${f.event_index??"N/A"}, ${f.operation||"N/A"} ${f.requested_bytes??"N/A"} B aligned ${f.alignment??"N/A"} B`).join("; ")}.`
+      : "";
     document.getElementById("raylib_room_stream_summary").textContent=
       `${latestRoomStream.scenario||"room route"}; Raylib ${String(latestRoomStream.raylib_commit||"unknown").slice(0,12)}; `+
       `${latestRoomStream.paired_runs||1} paired run(s); `+
+      `${environmentText}. `+
       `${latestRoomStream.rooms_visited} room visits (${latestRoomStream.room_revisits} revisits), ${latestRoomStream.blocked_gate_checks} locked-gate check. `+
-      `Peak requested libc/Memoman/TLSF/O1Heap `+
-      `${[b,m,t,o].map(x=>((x.peak_live_requested_bytes||0)/1048576).toFixed(2)).join("/")} MiB. `+
-      `Failures ${[b,m,t,o].map(x=>x.failures||0).join("/")}; O1Heap peak request `+
+      `Peak requested libc/Memoman/Conte/RLSF/O1Heap `+
+      `${[b,m,t,r,o].map(x=>((x.peak_live_requested_bytes||0)/1048576).toFixed(2)).join("/")} MiB. `+
+      `Failures ${[b,m,t,r,o].map(x=>x.failures||0).join("/")}; validators libc/Memoman/Conte/RLSF/O1Heap `+
+      `${[b,m,t,r,o].map(validationLabel).join("/")}; RLSF structural usage/capacity/free metrics N/A. `+
+      `${pairText}. O1Heap peak request `+
       `${((o.peak_request_size_bytes||0)/1048576).toFixed(2)} MiB, OOM count ${o.oom_count||0}. `+
       `Trace ${latestRoomStream.trace_replay?.trace_fingerprint||"n/a"}: ${latestRoomStream.trace_replay?.event_count||0} events × `+
       `${latestRoomStream.trace_replay?.rounds||0} replays; `+
       `timer pair overhead ${latestRoomStream.timer_pair_overhead_ns||0} ns; allocator replay `+
-      `${latestRoomStream.trace_replay?.all_ok?"passed":"failed"}; full route ${latestRoomStream.all_ok?"passed":"failed"}.`;
+      `${latestRoomStream.trace_replay?.all_ok?"passed":"failed"}; full route ${latestRoomStream.all_ok?"passed":"failed"}.`+
+      failureText;
   }
 }
 
@@ -816,10 +1015,16 @@ function renderExperimentSnapshot(data) {
   const replay = data.allocation_tail.find((r) => r.alignment_choices);
   table("experiment_choices", ["Outcome", "Count", "Share"], Object.entries(replay?.alignment_choices || {})
     .map(([key, count]) => [key.replaceAll("_", " "), count.toLocaleString(), `${(100 * count / replay.attempts).toFixed(1)}%`]));
+  const sceneTrials = data.scene_layout_trials;
+  if (sceneTrials) table("scene_layout_trials", ["Layout", "Frame p50", "Frame p95", "Frame p99", "Alloc p99", "Scene load p50", "Control bytes"],
+    sceneTrials.trials.map((trial) => [trial.label, ...["frame_p50_ns", "frame_p95_ns", "frame_p99_ns", "alloc_p99_ns", "scene_load_p50_ns"].map((key) => trial.metrics[key].toFixed(3)), trial.memoman_control_bytes]));
   const metricNames = {align:"Fixed 32 B", mixed:"Mixed", natural:"Natural", alloc:"Allocation p99", free:"Free p99"};
   table("experiment_ab", ["Experiment", "Metric", "Baseline", "Candidate", "Wins"], data.experiments.flatMap((experiment) =>
     Object.entries(experiment.metrics).map(([key, value]) => [experiment.label, metricNames[key],
       value.base, value.candidate, `${value.wins}/${value.pairs}`])));
+  table("experiment_profile_footprint", ["Profile", "Architecture", "Baseline bytes", "Candidate bytes", "Bytes saved"],
+    (data.build_profiles || []).flatMap((profile) => profile.footprint.map((row) =>
+      [profile.label, row.architecture, row.base, row.candidate, row.base - row.candidate])));
   table("experiment_tail", ["Run", "Search", "Alignment", "Split", "Previous free neighbors", "Calls", "p50 ticks", "p95 ticks", "At p99", "Above p99"],
     data.allocation_tail.flatMap((run) => run.alloc_paths.map((row) => [run.run_id, row.search, row.alignment,
       row.split ? "Yes" : "No", row.preceding_free_neighbors, row.count, row.p50_ticks, row.p95_ticks, row.at_p99, row.above_p99])));
@@ -832,10 +1037,12 @@ function renderExperimentSnapshot(data) {
     diag.footprint.map((r) => [r.profile, r.group, r.memoman, r.rlsf, r.memoman - r.rlsf]));
   table("diagnostic_capacity", ["Probe", "Memoman", "rlsf", "Conte TLSF", "O1Heap"],
     diag.capacity.map((r) => [r.probe, r.memoman, r.rlsf, r.conte_tlsf, r.o1heap]));
-  table("diagnostic_layout", ["Metric", "Default", "MEMOMAN_ALIGN=32", "Candidate wins"],
-    diag.layout_ab.metrics.map((r) => [r.metric, r.base, r.candidate, `${r.wins}/${r.pairs}`]));
+  table("diagnostic_layout", ["Metric", "Default", "MEMOMAN_ALIGN=32", "rlsf", "Wins vs default"],
+    diag.layout_ab.metrics.map((r) => [r.metric, r.base, r.candidate, r.rlsf, `${r.wins}/${r.pairs}`]));
   table("diagnostic_layout_capacity", ["Probe", "Default", "MEMOMAN_ALIGN=32", "rlsf"],
     diag.layout_ab.capacity.map((r) => [r.probe, r.default, r.align32, r.rlsf]));
+  table("diagnostic_layout_capacity_ranges", ["Request range", "Default", "MEMOMAN_ALIGN=32", "rlsf"],
+    diag.layout_ab.capacity_ranges.map((r) => [r.range, `${r.default_pct}%`, `${r.align32_pct}%`, `${r.rlsf_pct}%`]));
   table("diagnostic_layout_footprint", ["Build", "Architecture", "Default", "MEMOMAN_ALIGN=32", "rlsf"],
     diag.layout_ab.footprint.map((r) => [r.profile, r.architecture, r.default, r.candidate, r.rlsf]));
   document.getElementById("experiment_rlsf").textContent = data.rlsf_paths;
@@ -852,25 +1059,206 @@ function renderExperimentSnapshot(data) {
 }
 
 let allRuns = [];
+const PUBLISHED_DATA_BASE = "https://tylerguest.github.io/memoman/";
+async function fetchDashboardData(path) {
+  try {
+    const local = await fetch(path, {cache:"no-store"});
+    if (local.ok) return local;
+  } catch {}
+  const published = await fetch(new URL(path, PUBLISHED_DATA_BASE), {cache:"no-store"});
+  if (!published.ok) throw new Error(`HTTP ${published.status} loading ${path}`);
+  return published;
+}
+const RESEARCH_KEY = "memoman-research-v1";
+let researchDocs = [];
+let selectedResearchId = null;
+function loadResearch() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RESEARCH_KEY) || "[]");
+    researchDocs = Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.id === "string") : [];
+  } catch { researchDocs = []; }
+}
+function persistResearch() {
+  try {
+    localStorage.setItem(RESEARCH_KEY, JSON.stringify(researchDocs));
+    document.getElementById("research-saved-status").textContent = "Saved in this browser. Export the library to back it up or move it to another browser.";
+  } catch {
+    document.getElementById("research-saved-status").textContent = "Could not save. The browser may be out of local storage; export existing notes before adding more.";
+  }
+  renderResearch();
+}
+function validResearchUrl(value) {
+  if (!value) return "";
+  try { const parsed = new URL(value); return ["http:", "https:"].includes(parsed.protocol) ? parsed.href : ""; }
+  catch { return ""; }
+}
+function renderResearch() {
+  const query = document.getElementById("research-filter").value.trim().toLowerCase();
+  const visible = researchDocs.filter((doc) => `${doc.title} ${doc.kind} ${doc.tags} ${doc.body}`.toLowerCase().includes(query));
+  document.getElementById("research-count").textContent = `${researchDocs.length} saved document${researchDocs.length === 1 ? "" : "s"} · stored locally in this browser`;
+  const list = document.getElementById("research-list");
+  list.innerHTML = visible.length ? visible.map((doc) => `<button type="button" class="research-item ${doc.id === selectedResearchId ? "active" : ""}" data-research-id="${esc(doc.id)}"><strong>${esc(doc.title || "Untitled")}</strong><small>${esc(doc.kind || "Note")} · ${esc((doc.tags || "").slice(0, 90))}</small></button>`).join("") : `<div class="empty">${researchDocs.length ? "No documents match this filter." : "Your library is empty. Start a use-case note or import a text / Markdown file."}</div>`;
+  list.querySelectorAll("[data-research-id]").forEach((button) => button.addEventListener("click", () => selectResearch(button.dataset.researchId)));
+  const linked = researchDocs.filter((doc) => validResearchUrl(doc.url));
+  document.getElementById("research-sources").innerHTML = linked.length ? linked.map((doc) => `<div class="source-row"><div><strong>${esc(doc.title)}</strong><small>${esc(doc.kind)} · ${esc(doc.url)}</small></div><a class="action" href="${esc(validResearchUrl(doc.url))}" target="_blank" rel="noopener noreferrer">Open in browser</a></div>`).join("") : `<div class="empty">Add an HTTP or HTTPS source URL to a document to build this reading list.</div>`;
+}
+function selectResearch(id) {
+  const doc = researchDocs.find((item) => item.id === id);
+  if (!doc) return;
+  selectedResearchId = id;
+  document.getElementById("research-title").value = doc.title || "";
+  document.getElementById("research-kind").value = doc.kind || "Use case";
+  document.getElementById("research-url").value = doc.url || "";
+  document.getElementById("research-tags").value = doc.tags || "";
+  document.getElementById("research-body").value = doc.body || "";
+  const source = document.getElementById("open-research-source");
+  const safeUrl = validResearchUrl(doc.url);
+  source.hidden = !safeUrl;
+  if (safeUrl) source.href = safeUrl;
+  renderResearch();
+}
+function clearResearchForm() {
+  selectedResearchId = null;
+  document.getElementById("research-form").reset();
+  document.getElementById("open-research-source").hidden = true;
+  document.getElementById("research-saved-status").textContent = "New document. Research data is stored in this browser only.";
+  renderResearch();
+}
+function initResearch() {
+  loadResearch(); renderResearch();
+  const tabNames = ["overview", "charts", "research"];
+  const activate = (view) => {
+    for (const name of tabNames) {
+      const tab = document.getElementById(`${name}-tab`);
+      const panel = document.getElementById(`${name}-view`);
+      const selected = name === view;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      panel.hidden = !selected;
+    }
+    if (view === "charts") requestAnimationFrame(() => charts.forEach((chart) => chart.resize()));
+  };
+  activate("overview");
+  for (const name of tabNames) document.getElementById(`${name}-tab`).addEventListener("click", () => activate(name));
+  document.querySelector(".app-tabs").addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const tabs = tabNames.map((name) => document.getElementById(`${name}-tab`));
+    const current = tabs.indexOf(document.activeElement);
+    const nextIndex = (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    const next = tabs[nextIndex];
+    activate(tabNames[nextIndex]); next.focus();
+  });
+  document.getElementById("new-research").addEventListener("click", clearResearchForm);
+  document.getElementById("research-filter").addEventListener("input", renderResearch);
+  document.getElementById("research-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const enteredUrl = document.getElementById("research-url").value.trim();
+    if (enteredUrl && !validResearchUrl(enteredUrl)) {
+      document.getElementById("research-saved-status").textContent = "Use a valid HTTP or HTTPS source URL.";
+      return;
+    }
+    const existing = researchDocs.find((doc) => doc.id === selectedResearchId);
+    const doc = {id: existing?.id || (crypto.randomUUID?.() || `research-${Date.now()}`), title: document.getElementById("research-title").value.trim(), kind: document.getElementById("research-kind").value, url: validResearchUrl(enteredUrl), tags: document.getElementById("research-tags").value.trim(), body: document.getElementById("research-body").value, updatedAt: new Date().toISOString()};
+    researchDocs = [doc, ...researchDocs.filter((item) => item.id !== doc.id)]; selectedResearchId = doc.id; persistResearch(); selectResearch(doc.id);
+  });
+  document.getElementById("delete-research").addEventListener("click", () => {
+    if (!selectedResearchId) { document.getElementById("research-saved-status").textContent = "Select a saved document before deleting."; return; }
+    researchDocs = researchDocs.filter((doc) => doc.id !== selectedResearchId); clearResearchForm(); persistResearch();
+  });
+  document.getElementById("research-import").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0]; if (!file) return;
+    const body = await file.text();
+    clearResearchForm();
+    document.getElementById("research-title").value = file.name.replace(/\.(md|markdown|txt)$/i, "");
+    document.getElementById("research-kind").value = "Paper";
+    document.getElementById("research-body").value = body;
+    document.getElementById("research-saved-status").textContent = `${file.name} loaded. Save document to add it to this browser's library.`;
+    event.target.value = "";
+  });
+  document.getElementById("export-research").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify({schema_version: 1, exported_at: new Date().toISOString(), documents: researchDocs}, null, 2)], {type:"application/json"});
+    const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "memoman-research-library.json"; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+  document.getElementById("web-search").addEventListener("submit", (event) => {
+    event.preventDefault(); const query = document.getElementById("web-query").value.trim(); if (!query) return;
+    window.open(`https://www.google.com/search?q=${encodeURIComponent(query)}`, "_blank", "noopener,noreferrer");
+  });
+}
 async function main() {
+  initResearch();
   const msg = document.getElementById("msg");
-  if (typeof Chart === "undefined") { msg.textContent = "Chart library failed to load (cdn.jsdelivr.net blocked?)."; return; }
+  const content = document.getElementById("content");
+  const chartNotice = document.getElementById("charts-data-notice");
+  const sel = document.getElementById("branch");
+  sel.innerHTML = "<option value=\"\">Load benchmark data</option>";
+  sel.disabled = true;
+  const selectBranch = (requested) => {
+    const branches = [...new Set(allRuns.map((r) => r.run.branch))];
+    const chosen = requested || allRuns[allRuns.length - 1]?.run.branch;
+    if (!chosen || !branches.includes(chosen)) return;
+    sel.innerHTML = branches.map((branch) => `<option value="${esc(branch)}" ${branch === chosen ? "selected" : ""}>${esc(branch)}</option>`).join("");
+    sel.disabled = false;
+    if (typeof Chart === "undefined") {
+      msg.hidden = false;
+      msg.textContent = "Benchmark files loaded. Charts need the Chart.js library to load.";
+      return;
+    }
+    msg.hidden = true;
+    chartNotice.hidden = true;
+    render(chosen);
+  };
+  sel.onchange = () => selectBranch(sel.value);
+  content.hidden = false;
+  document.getElementById("local-run").onchange = async (event) => {
+    const files = Array.from(event.target.files || []);
+    if (!files.length) return;
+    try {
+      const fileName = files.map((file) => file.name).join(", ");
+      const records = (await Promise.all(files.map((file) => file.text()))).flatMap((text) => text.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line)));
+      const wrapped = records.filter((record) => record && record.run && Array.isArray(record.examples));
+      const workloads = records.filter((record) => record && typeof record.example === "string");
+      const pathGroups = new Map();
+      for (const record of records.filter((item) => item && item.benchmark === "tlsf_path" && item.schema_version === 1)) {
+        const runId = record.run_id || "local-path-run";
+        if (!pathGroups.has(runId)) pathGroups.set(runId, {run:{branch:"local-benchmark",commit:runId,date:new Date(Date.now() + pathGroups.size).toISOString(),message:fileName},examples:[{example:"tlsf_path",run_id:runId,cases:[]}]});
+        pathGroups.get(runId).examples[0].cases.push(record);
+      }
+      const profileGroups = new Map();
+      for (const record of records.filter((item) => item && item.benchmark === "tlsf_path_profile" && item.schema_version === 1)) {
+        const runId = record.run_id || "local-profile-run";
+        if (!profileGroups.has(runId)) profileGroups.set(runId, {run:{branch:"local-benchmark",commit:`profile-${runId}`,date:new Date(Date.now() + profileGroups.size).toISOString(),message:fileName},examples:[{example:"tlsf_path_profile",run_id:runId,records:[]}]});
+        profileGroups.get(runId).examples[0].records.push(record);
+      }
+      if (!wrapped.length && !workloads.length && !pathGroups.size && !profileGroups.size) throw new Error("No supported benchmark JSONL records found");
+      const local = [...wrapped,...workloads.map((workload,index) => ({run:{branch:"local-benchmark",commit:`local-${index + 1}`,date:new Date(Date.now() + index).toISOString(),message:fileName},examples:[workload]})),...pathGroups.values(),...profileGroups.values()];
+      allRuns = allRuns.filter((record) => record.run.branch !== "local-benchmark").concat(local);
+      selectBranch("local-benchmark");
+    } catch (error) {
+      msg.hidden = false;
+      msg.textContent = `Could not load benchmark result: ${error.message}`;
+    }
+  };
+  if (typeof Chart === "undefined") {
+    msg.textContent = "Benchmark history is unavailable in this browser tab. Load local JSONL results below; charts require Chart.js.";
+    chartNotice.hidden = false;
+    return;
+  }
   let text;
   try {
-    const res = await fetch("data/runs.jsonl", { cache: "no-store" });
-    if (!res.ok) throw new Error(res.status);
+    const res = await fetchDashboardData("data/runs.jsonl");
     text = await res.text();
   } catch (e) {
-    msg.textContent = "No results yet: data/runs.jsonl is published by the examples workflow on push.";
+    msg.textContent = "Could not load benchmark history. Check the connection or load a local JSONL result file.";
+    chartNotice.hidden = false;
     return;
   }
   allRuns = text.split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } })
     .filter((r) => r && r.run && Array.isArray(r.examples));
-  if (!allRuns.length) { msg.textContent = "No runs recorded yet."; return; }
+  if (!allRuns.length) { msg.textContent = "No runs recorded yet. Choose a local JSONL result file to populate the charts."; chartNotice.hidden = false; return; }
 
   try {
-    const response = await fetch("experiments.json", {cache:"no-store"});
-    if (!response.ok) throw new Error(response.status);
+    const response = await fetchDashboardData("experiments.json");
     experimentSnapshot = await response.json();
     if (experimentSnapshot.schema_version !== 1) throw new Error("Unsupported experiment schema");
     renderExperimentSnapshot(experimentSnapshot);
@@ -878,49 +1266,11 @@ async function main() {
     document.getElementById("experiment_status").textContent = `Experiment snapshot unavailable: ${error.message}`;
   }
 
-  const sel = document.getElementById("branch");
-  const selectBranch = (requested) => {
-    const branches = [...new Set(allRuns.map((r) => r.run.branch))];
-    const latestBranch = requested || allRuns[allRuns.length - 1].run.branch;
-    sel.innerHTML = branches.map((b) => `<option value="${esc(b)}" ${b === latestBranch ? "selected" : ""}>${esc(b)}</option>`).join("");
-    render(latestBranch);
-  };
-  sel.onchange = () => render(sel.value);
   msg.hidden = true;
-  document.getElementById("content").hidden = false;
   selectBranch();
-  document.getElementById("local-run").onchange = async (event) => {
-      const files=Array.from(event.target.files || []);
-      if (!files.length) return;
-    try {
-      const fileName=files.map((file)=>file.name).join(", ");
-      const records=(await Promise.all(files.map((file)=>file.text()))).flatMap((text)=>text.split("\n").filter((line)=>line.trim()).map((line)=>JSON.parse(line)));
-      const wrapped=records.filter((record)=>record && record.run && Array.isArray(record.examples));
-      const workloads=records.filter((record)=>record && typeof record.example === "string");
-      const pathGroups=new Map();
-      for (const record of records.filter((x)=>x && x.benchmark==="tlsf_path" && x.schema_version===1)) {
-        const runId=record.run_id || "local-path-run";
-        if (!pathGroups.has(runId)) pathGroups.set(runId,{run:{branch:"local-benchmark",commit:runId,date:new Date(Date.now()+pathGroups.size).toISOString(),message:fileName},examples:[{example:"tlsf_path",run_id:runId,cases:[]}]});
-        pathGroups.get(runId).examples[0].cases.push(record);
-      }
-      const profileGroups=new Map();
-      for (const record of records.filter((x)=>x && x.benchmark==="tlsf_path_profile" && x.schema_version===1)) {
-        const runId=record.run_id || "local-profile-run";
-        if (!profileGroups.has(runId)) profileGroups.set(runId,{run:{branch:"local-benchmark",commit:`profile-${runId}`,date:new Date(Date.now()+profileGroups.size).toISOString(),message:fileName},examples:[{example:"tlsf_path_profile",run_id:runId,records:[]}]});
-        profileGroups.get(runId).examples[0].records.push(record);
-      }
-      if (!wrapped.length && !workloads.length && !pathGroups.size && !profileGroups.size) throw new Error("No supported benchmark JSONL records found");
-      const local=[...wrapped,...workloads.map((workload,index)=>({
-        run:{branch:"local-benchmark",commit:`local-${index+1}`,date:new Date(Date.now()+index).toISOString(),message:fileName},
-        examples:[workload],
-      })),...[...pathGroups.values()],...[...profileGroups.values()]];
-      allRuns=allRuns.filter((record)=>record.run.branch!=="local-benchmark").concat(local);
-      selectBranch("local-benchmark");
-    } catch (error) { alert(`Could not load benchmark result: ${error.message}`); }
-  };
 }
 main();
 </script>
-<script src="reference-charts.js" defer></script>
+<script src="reference-charts.js?v=2" defer></script>
 </body>
 </html>

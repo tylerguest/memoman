@@ -4,6 +4,9 @@
 (() => {
   const colors = ["--c1", "--c2", "--c3", "--c4", "--c5", "--fg", "--muted"].map(css);
   const ticks = "TSC ticks";
+  const visibleAllocators = new Set(["memoman", "conte tlsf", "tlsf", "rlsf", "o1heap"]);
+  const keepAllocator = (allocator) => visibleAllocators.has(
+    String(allocator.key || allocator.name || "").trim().toLowerCase());
   const rangeLabels = (ranges) => ranges.map(([lo, hi]) => `${lo}–${hi}`);
   const seriesFor = (allocators, values, label = (a) => a.name) =>
     allocators.map((a, i) => ({label: label(a), data: values(a), color: colors[i % colors.length]}));
@@ -48,14 +51,36 @@
   async function draw(spec) {
     const canvas = document.getElementById(`ref-${spec.id}`);
     try {
-      const response = await fetch(`bench/${spec.file}.json`);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      let response;
+      try {
+        response = await fetch(`bench/${spec.file}.json`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      } catch {
+        try {
+          response = await fetch(`../docs/bench/${spec.file}.json`);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        } catch {
+          response = await fetch(`https://tylerguest.github.io/memoman/bench/${spec.file}.json`);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        }
+      }
       const source = await response.json();
-      const data = spec.data(source);
+      const chartSource = {...source,
+        allocators: Array.isArray(source.allocators) ? source.allocators.filter(keepAllocator) : [],
+      };
+      const data = spec.data(chartSource);
+      const hasValues = data.datasets.some((series) => series.data.some((value) =>
+        typeof value === "number" && Number.isFinite(value)));
+      if (!hasValues) {
+        showChartEmpty(canvas, "No measurements are available in this benchmark file.");
+        return;
+      }
+      clearChartEmpty(canvas);
       const axis = {ticks: {color: css("--muted")}, grid: {color: css("--line")}};
       canvas.closest(".card").querySelector("p").append(` ${source.cpu || source.compiler}.`);
       new Chart(canvas, {
         type: spec.type || "line",
+        plugins: [lineHoverFocusPlugin],
         data: {...data, datasets: data.datasets.map(({color, ...series}) => ({
           ...series, backgroundColor: color, borderColor: color, borderWidth: 2,
         }))},
@@ -77,17 +102,9 @@
         },
       });
     } catch {
-      const error = document.createElement("p");
-      error.textContent = "Benchmark data unavailable.";
-      canvas.replaceWith(error);
+      showChartEmpty(canvas, "Benchmark data unavailable. Check the connection or load the benchmark files locally.");
     }
   }
 
-  const section = document.getElementById("measured-performance").parentElement;
-  const observer = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting) return;
-    observer.disconnect();
-    charts.forEach(draw);
-  }, {rootMargin: "240px"});
-  observer.observe(section);
+  charts.forEach(draw);
 })();
