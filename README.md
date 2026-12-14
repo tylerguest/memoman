@@ -202,6 +202,7 @@ versioned per-scenario schema-v2 JSONL traces. To replay one saved trace against
 `build/raylib-room-stream/raylib_room_stream_benchmark --replay-trace build/traces/room.campaign.jsonl`;
 the optional backend-order argument rotates which backend runs first. Import validates completeness,
 event ordering and IDs, allocation/free balance, alignment, and the canonical fingerprint before replay.
+The importer accepts up to 32,768 events and reports how many allocator timing samples it used.
 This format covers the game's natural-alignment allocate/free calls only; it is not yet a general application
 capture adapter and does not represent realloc. Use the same build, hardware, and arena budget when comparing
 replays. See the [Raylib plan](docs/raylib-game-plan.md) for workload scope and limits.

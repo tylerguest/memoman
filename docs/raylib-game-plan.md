@@ -86,6 +86,7 @@ Replay an exported file against all configured backends with
 `build/raylib-room-stream/raylib_room_stream_benchmark --replay-trace build/traces/room.campaign.jsonl`;
 an optional backend-order argument controls the starting order. The importer rejects incomplete, malformed, or
 altered traces before initializing an allocator, and checks event order, IDs, balance, alignment, and fingerprint.
+It accepts at most 32,768 events and reports the timing sample count and stride when it caps large traces.
 This is file-backed replay of the existing Raylib workload, not yet a general application capture adapter.
 The trace contains allocate/free events only; it does not exercise realloc or over-aligned requests. Trace
 writing happens after capture and outside timed replay. For meaningful comparisons, keep the build, hardware,

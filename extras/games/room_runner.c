@@ -749,6 +749,7 @@ typedef struct {
   size_t failure_event;
   const char *failure_class;
   unsigned route_completed,validation_available,validation_ok,alloc_sample_count,free_sample_count;
+  unsigned alloc_sample_stride,free_sample_stride;
 } trace_replay_result_t;
 static void trace_record_failure(trace_replay_result_t *out,unsigned round,size_t event_index,
     const game_trace_event_t *event,const char *failure_class,size_t live) {
@@ -800,7 +801,14 @@ static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result
     trace_record_failure(out,0,SIZE_MAX,NULL,"trace_overflow",0);
     all_rounds_ok=0;
   }
-  if (!all_rounds_ok) return 0;
+  if (!all_rounds_ok) { free(pointers); free(sizes); free(blocks); return 0; }
+  const unsigned total_alloc_samples=expected_allocs*TRACE_REPLAY_ROUNDS;
+  const unsigned total_free_samples=expected_frees*TRACE_REPLAY_ROUNDS;
+  out->alloc_sample_stride=(total_alloc_samples+MAX_TRACE_TIMING_SAMPLES-1u)/MAX_TRACE_TIMING_SAMPLES;
+  out->free_sample_stride=(total_free_samples+MAX_TRACE_TIMING_SAMPLES-1u)/MAX_TRACE_TIMING_SAMPLES;
+  if(!out->alloc_sample_stride) out->alloc_sample_stride=1;
+  if(!out->free_sample_stride) out->free_sample_stride=1;
+  unsigned alloc_timing_index=0,free_timing_index=0;
   room_allocator_init(backend,allocator_arena,sizeof(allocator_arena));
   out->validation_available=room_allocator_validation_available();
   out->failure_free_bytes_available=backend==ROOM_ALLOC_MEMOMAN||backend==ROOM_ALLOC_TLSF;
@@ -836,8 +844,9 @@ static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result
         uint64_t t0=now_ns();
         void *ptr=room_allocator_alloc_aligned(sizeof(alloc_header_t)+event->bytes,event->alignment);
         uint64_t elapsed=now_ns()-t0;
-        if (alloc_samples_count<MAX_TRACE_TIMING_SAMPLES)
+        if (alloc_timing_index%out->alloc_sample_stride==0&&alloc_samples_count<MAX_TRACE_TIMING_SAMPLES)
           alloc_times[alloc_samples_count++]=elapsed;
+        alloc_timing_index++;
         out->alloc_calls++;
         if (!ptr || (uintptr_t)ptr%event->alignment) {
           if (ptr) room_allocator_free_aligned(ptr,event->alignment);
@@ -860,8 +869,9 @@ static int run_trace_replay_backend(room_allocator_t backend,trace_replay_result
         uint64_t t0=now_ns();
         room_allocator_free_aligned(pointers[event->id],event->alignment);
         uint64_t elapsed=now_ns()-t0;
-        if (free_samples_count<MAX_TRACE_TIMING_SAMPLES)
+        if (free_timing_index%out->free_sample_stride==0&&free_samples_count<MAX_TRACE_TIMING_SAMPLES)
           free_times[free_samples_count++]=elapsed;
+        free_timing_index++;
         out->free_calls++;
         live-=sizes[event->id]; live_blocks-=blocks[event->id];
         pointers[event->id]=NULL; sizes[event->id]=blocks[event->id]=0;
@@ -933,10 +943,11 @@ static void print_trace_result(const trace_replay_result_t *r,room_allocator_t b
     if (r->failure_free_bytes_available) printf("%zu",r->failure_free_bytes); else printf("null");
     printf(",\"largest_free_block_bytes\":null}");
   }
-  printf(",\"allocation_sample_count\":%u,\"free_sample_count\":%u,\"p999_supported\":%s,"
+  printf(",\"allocation_sample_count\":%u,\"allocation_sample_stride\":%u,\"free_sample_count\":%u,\"free_sample_stride\":%u,\"p999_supported\":%s,"
     "\"allocation_time_ns\":{\"p50\":%llu,\"p95\":%llu,\"p99\":%llu,\"p999\":%llu,\"max\":%llu},"
     "\"free_time_ns\":{\"p50\":%llu,\"p95\":%llu,\"p99\":%llu,\"p999\":%llu,\"max\":%llu}}",
-    r->alloc_sample_count,r->free_sample_count,(r->alloc_sample_count>=10000&&r->free_sample_count>=10000)?"true":"false",
+    r->alloc_sample_count,r->alloc_sample_stride,r->free_sample_count,r->free_sample_stride,
+    (r->alloc_sample_count>=10000&&r->free_sample_count>=10000)?"true":"false",
     (unsigned long long)r->alloc_p50,(unsigned long long)r->alloc_p95,(unsigned long long)r->alloc_p99,
     (unsigned long long)r->alloc_p999,(unsigned long long)r->alloc_max,
     (unsigned long long)r->free_p50,(unsigned long long)r->free_p95,(unsigned long long)r->free_p99,
