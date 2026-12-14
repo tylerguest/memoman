@@ -38,14 +38,36 @@ for ((run=1;run<=RUNS;run++)); do
   for ((scenario=0;scenario<${#SCENARIOS[@]};scenario++)); do
     first=$(((run+scenario)%5))
     trace_args=()
+    trace_path=""
     if [[ -n "$TRACE_EXPORT" && "$run" -eq 1 ]]; then
       trace_path="${TRACE_EXPORT}.${SCENARIOS[$scenario]}.jsonl"
       mkdir -p "$(dirname "$trace_path")"
       trace_args=(--trace-export "$trace_path")
       echo "exporting captured application trace: $trace_path" >&2
+    elif [[ "$run" -eq 1 && "$scenario" -eq 0 ]]; then
+      trace_path="build/raylib-room-stream/import-smoke.${SCENARIOS[$scenario]}.jsonl"
+      mkdir -p "$(dirname "$trace_path")"
+      trace_args=(--trace-export "$trace_path")
     fi
     if build/raylib-room-stream/raylib_room_stream_benchmark --benchmark "$RAYLIB_DIR" "$first" "$scenario" "${trace_args[@]}" >> "$RAW"; then
       echo "room stream ${SCENARIOS[$scenario]} pair $run/$RUNS: done" >&2
+      if [[ "$run" -eq 1 && "$scenario" -eq 0 ]]; then
+        replay_result="build/raylib-room-stream/import-smoke-result.json"
+        if build/raylib-room-stream/raylib_room_stream_benchmark --replay-trace "$trace_path" > "$replay_result" && \
+           python3 - "$replay_result" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+expected = {"libc", "memoman", "conte_tlsf", "rlsf", "o1heap"}
+if result.get("all_ok") is not True or set(result.get("backends", {})) != expected:
+    raise SystemExit("imported room trace did not pass all five backends")
+PY
+        then
+          echo "imported trace smoke replay: done" >&2
+        else
+          echo "imported trace smoke replay: FAILED" >&2
+          run_failed=1
+        fi
+      fi
     else
       echo "room stream ${SCENARIOS[$scenario]} pair $run/$RUNS: FAILED" >&2
       run_failed=1
