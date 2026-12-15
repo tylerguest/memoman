@@ -139,11 +139,12 @@ The optional `MEMOMAN_ALIGN=32` profile reduced fixed-32-byte and mixed pair cos
 
 ## Historical experiment outcomes
 
-The following values use the curated dashboard's paired medians; older prose in this file used different aggregates and should not be mixed with these values. Lower pair cost is better. Raw `build/` directories are local artifacts, not durable result inputs.
+Most values use the curated dashboard's paired medians; the 20-pair align32 bin-head rerun below records a direct paired A/B result. Older prose in this file used different aggregates and should not be mixed with these values. Lower pair cost is better. Raw `build/` directories are local artifacts, not durable result inputs.
 
 | Experiment | Historical result | Decision / caveat |
 | --- | --- | --- |
 | Aligned bin-head fast path | Eight pairs: fixed-32 108.47→103.40 ticks (7/8 wins), mixed 97.26→93.00 (8/8). Candidate allocation p99 was 195 ticks in all six tail runs; baseline was 156 in five. | Removed: throughput gain came with worse tail. |
+| Aligned bin-head fast path, 20-pair rerun | Ryzen 7 3800X, GCC 15.2 `-O2`, CPU 2, 70 KiB equal-budget arena: fixed-32 candidate/base median ratio 1.0070 (7/20 wins); mixed 0.9798 (12/20); natural 0.9824 (12/20). Allocation p99 tied at 195 ticks; p99.9 worsened 234→273 ticks (0/20 wins). Free p99 and p99.9 tied. | Rejected: the primary aligned mode was slightly slower and its allocation tail worsened. All modes had identical live/requested bytes and block counts, equal 1,368-byte control sizes, and zero allocation, alignment, or initialization failures. The harness has no placement fingerprint. Candidate SHA-256 `e20d3fdc73c2347b205bb026e3d527fe6505f89efb388f09c50274b560d6a24e`; baseline `src/memoman.c` SHA-256 `4c1c02ca9c7ba2837b638911d8bb12915e7598dfb56770369b02f3360210a4a1`. Raw runs are local under `bench/build/align32-head-ab-cpu2-20/`. |
 | Fused allocation split | Six pairs: fixed-32 104.77→103.56 ticks (6/6), mixed 96.50→95.98 (4/6); allocation p99 175.5→156 ticks (2/6). Placement hash matched over 128,000 requests; seven edge fixtures passed. | Kept as the default path; legacy branch and target removed. |
 | Class-boundary shortcut | Six pairs: fixed-32 102.80→103.62 ticks (0/6), mixed 96.38→97.03 (1/6). Placement matched over 128,000 requests. | Rejected; branch and target removed. |
 | Eager bin-head load | Six pairs: mixed 100.33→98.41 ticks (4/6); fixed-32 effectively flat. Free p99 156→117 ticks (4/6). Placement matched over 128,000 requests. | Kept the lazy selected-bin lookup; eager branch and target removed. |
