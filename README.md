@@ -1,9 +1,100 @@
 <img src="memoman.png" alt="Memoman" width=100% />
 
-# memoman
+# MemoMan: a fixed-pool TLSF allocator for C
 
-`memoman` is a deterministic, pool-based allocator implementing TLSF 3.1 semantics.
-It targets real-time and embedded workloads where predictability matters more than peak throughput.
+![CI](https://github.com/tylerguest/memoman/actions/workflows/examples.yml/badge.svg)
+
+MemoMan is a deterministic C memory allocator for embedded and real-time software. It allocates from
+memory supplied by the application, uses the Two-Level Segregated Fit (TLSF) design, and provides bounded-time `malloc`,
+`free`, `memalign`, and in-place `realloc` operations. It makes no operating-system allocations and
+has no internal locking.
+
+Use it when an application owns a fixed memory arena and needs predictable variable-size allocation.
+Each allocator instance is single-threaded; callers must serialize access. MemoMan is not a general
+replacement for the system heap and does not claim to be the fastest allocator for every workload.
+
+## Find What You Need
+
+- [Quick start](#quick-start)
+- [Is this a fit?](#is-memoman-a-fit)
+- [API contract and usage rules](#api-contract-and-constraints)
+- [Build and tests](#build-and-test)
+- [Install and integrate](#install-and-integrate)
+- [API reference](#api)
+- [Performance comparisons](#measured-performance)
+- [Benchmarks, examples, and diagnostics](#benchmarks-examples-diagnostics)
+- [Allocator design](#how-it-works)
+- [Current goals](ROADMAP.md)
+
+## Quick Start
+
+Add `src/memoman.c` and `src/memoman.h` to your C project, then build this minimal example:
+
+```c
+#include <stddef.h>
+#include "memoman.h"
+
+static union {
+  size_t align;
+  unsigned char bytes[64 * 1024];
+} arena;
+
+int main(void) {
+  mm_t mm = mm_create_with_pool(arena.bytes, sizeof(arena.bytes));
+  if (!mm) return 1;
+
+  void *data = mm_malloc(mm, 128);
+  if (!data) return 1;
+  void *grown = mm_realloc(mm, data, 256);
+  if (!grown) {
+    mm_free(mm, data);
+    return 1;
+  }
+  mm_free(mm, grown);
+
+  int valid = mm_validate(mm);
+  mm_destroy(mm); /* no-op; arena is caller-owned */
+  return valid ? 0 : 1;
+}
+```
+
+```sh
+cc -std=c99 -Isrc example.c src/memoman.c -o example
+```
+
+## Build and Test
+
+```sh
+make run          # unit tests
+make check        # full pre-push gate
+make check-wasm   # wasm32 tests and fuzzing
+```
+
+For detailed output use `make run DEBUG=1 TIMING=1`; `make debug` adds symbols, `make soak` runs the
+randomized soak, and `make coverage` creates `build/coverage/report/index.html` (GCC, gcov, Python,
+and gcovr required).
+
+## Install and Integrate
+
+Add `src/memoman.c` and `src/memoman.h` to your build, or install a static library and pkg-config file:
+
+```sh
+make install PREFIX=$HOME/.local
+PKG_CONFIG_PATH=$HOME/.local/lib/pkgconfig pkg-config --cflags --libs memoman
+```
+
+Set `LIB_CFLAGS` on `make install` to choose layout options such as `MEMOMAN_MAX_BLOCK_LOG2=16`.
+MemoMan builds with GCC, Clang, and MSVC; other C99 compilers can use `MEMOMAN_NO_BUILTINS`.
+
+## Is MemoMan a Fit?
+
+- **Good fit:** embedded firmware, game subsystems, and other C applications with a fixed arena,
+  variable-sized allocations, and serialized allocator access.
+- **Poor fit:** shared multi-threaded heaps without caller-side locking, workloads that need the heap
+  to grow from the operating system, or applications that already use fixed-size slabs effectively.
+
+MemoMan is compared with Conte TLSF, RLSF, O1Heap, and system allocators. Results are workload- and
+configuration-specific; the charts below show trade-offs rather than a universal ranking.
 
 ## Design Goals
 
@@ -18,13 +109,13 @@ It targets real-time and embedded workloads where predictability matters more th
 - Any number of discontiguous pools via `mm_add_pool`; each allocator keeps its pool list in its own memory
   (no global state).
 - 16-byte aligned results on 64-bit (`max_align_t`); `mm_memalign` pads inside one block, as rlsf does.
-- Compile-time layout: alignment, size classes per power of two and largest block (`MEMOMAN_ALIGN`,
-  `MEMOMAN_SL_LOG2`, `MEMOMAN_MAX_BLOCK_LOG2`). A 64 KiB heap fits a 1.2 KiB control structure.
+- Compile-time layout: alignment, size classes per power of two, and largest block (`MEMOMAN_ALIGN`,
+  `MEMOMAN_SL_LOG2`, `MEMOMAN_MAX_BLOCK_LOG2`). Reduce the block limit for smaller control data.
 - Validation helpers: `mm_validate`, `mm_validate_pool`, `mm_check`, `mm_check_pool`.
 - Debug helpers: `mm_walk_pool`, `mm_block_size`, `mm_get_pool_for_ptr`.
 - Overhead helpers: `mm_size`, `mm_align_size`, `mm_block_size_min`, `mm_block_size_max`, `mm_pool_overhead`, `mm_alloc_overhead`.
 
-## Constraints
+## API Contract and Constraints
 
 - `mm_create()` and `mm_create_with_pool()` require control buffers aligned to `sizeof(size_t)`.
 - `mm_add_pool()` requires `mem` aligned to `sizeof(size_t)` and rounds the end down. Pools must fit the
@@ -144,37 +235,7 @@ each full raw process result under `build/bench-runs/<run-id>/`; `REPEATS`, `BAT
 Times are TSC ticks on the machine named under each chart; compare allocators within a chart, not across
 machines.
 
-## Build & Test
-
-```bash
-make run                    # build + run the unit tests
-make run DEBUG=1 TIMING=1   # full per-test output + per-test timing
-make check                  # pre-push gate: -O0/-O2/-O3 -flto, ASan+UBSan, TSan, every layout, 32-bit x86, fuzz, examples, install (~3 min)
-make check-wasm             # unit tests + fuzz in every layout as 32-bit wasm32 (fetches wasi-sdk, wasmtime)
-make debug                  # tests with debug symbols (no separate allocator mode)
-make soak                   # long-running randomized soak (MM_SOAK_SECONDS=N for time mode)
-```
-
-Run `make coverage` with GCC, gcov, Python 3, and gcovr available on your path
-(CI uses gcovr 8.8). It reports branch coverage of `src/memoman.c` across the
-default unit suite. Open `build/coverage/report/index.html` for the annotated
-source. CI publishes the report as a coverage artifact and shows the summary
-on the run page.
-
-## Using It
-
-memoman is one file: add `src/memoman.c` and `src/memoman.h` to your build. Or install a static library and a
-pkg-config file (`pkg-config --cflags --libs memoman`):
-
-```bash
-make install PREFIX=$HOME/.local                                     # default layout
-make install PREFIX=$HOME/.local LIB_CFLAGS="-O2 -DNDEBUG -DMEMOMAN_MAX_BLOCK_LOG2=16"   # a layout option
-```
-
-It builds with GCC, Clang and MSVC (bit scans use their builtins or intrinsics); other C99 compilers get
-portable C (`MEMOMAN_NO_BUILTINS` forces it).
-
-## Benchmarks & Examples
+## Benchmarks, Examples, Diagnostics
 
 ```bash
 make bench-compare                         # regenerate the comparison charts above
@@ -248,30 +309,6 @@ default; set `RAYLIB_DIR` to override it. See the [Memory Lab diagnostic scope a
 For focused fixture coverage, output formats, equal-budget rules, and interpretation limits, see the
 [TLSF benchmark plan](docs/tlsf-benchmark-plan.md). Load local JSONL results with the dashboard's
 **Load local benchmark** control, or view CI history at <https://tylerguest.github.io/memoman/>.
-
-## Minimal Example
-
-```c
-#include "memoman.h"
-#include <stdint.h>
-
-int main(void) {
-  static uint8_t arena[1024 * 1024] __attribute__((aligned(16)));
-
-  mm_t mm = mm_create_with_pool(arena, sizeof(arena));
-  if (!mm) return 1;
-
-  void* p = mm_malloc(mm, 128);
-  if (!p) return 1;
-
-  p = mm_realloc(mm, p, 256);
-  mm_free(mm, p);
-
-  if (!mm_validate(mm)) return 1;
-  mm_destroy(mm); /* a no-op: memory stays caller-owned */
-  return 0;
-}
-```
 
 ## Multiple Pools
 
