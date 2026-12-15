@@ -5,19 +5,16 @@
 
 #include "memoman.h"
 
-// TLSF: size-class free lists with a two-level bitmap. Tests include this file
-// to inspect internals.
-
 #define MM_STATIC_ASSERT(cond, name) typedef char mm_static_assert_##name[(cond) ? 1 : -1]
 
-// at -Os GCC calls small helpers instead of inlining them, which is both slower and larger
+// Keep helpers inline at -Os.
 #if defined(__GNUC__) || defined(__clang__)
 #define MM_INLINE static inline __attribute__((always_inline))
 #else
 #define MM_INLINE static inline
 #endif
 
-// clang inlines these into every caller on wasm32. one copy each, like rlsf
+// Avoid duplicate inlining on wasm32.
 #if defined(__wasm__) && (defined(__GNUC__) || defined(__clang__))
 #define MM_WASM_NOINLINE __attribute__((noinline))
 #else
@@ -51,10 +48,10 @@ struct mm_pool {
 
 // Configuration
 
-// MEMOMAN_ALIGN: supported power-of-two alignment >= sizeof(size_t); default 16/8 on 64/32-bit.
-// MEMOMAN_SL_LOG2: log2 of size classes per power of two (1..5).
+// MEMOMAN_ALIGN: supported power of two >= sizeof(size_t); default 16/8 on 64/32-bit.
+// MEMOMAN_SL_LOG2: log2 of classes per power of two (1..5).
 // MEMOMAN_MAX_BLOCK_LOG2: max block is below 2^this; lower it to shrink control data.
-// MEMOMAN_NO_BUILTINS: use portable bit scans.
+// MEMOMAN_NO_BUILTINS: portable bit scans.
 #ifndef MEMOMAN_ALIGN
 #define MEMOMAN_ALIGN (2 * sizeof(size_t))
 #endif
@@ -70,27 +67,26 @@ struct mm_pool {
 #endif
 
 #define ALIGNMENT ((size_t)(MEMOMAN_ALIGN))
-// size plus the size word is a multiple of ALIGNMENT, so the next payload is aligned too
+// Keep the next payload aligned too.
 #define BLOCK_ROUND(s) ((((s) + BLOCK_HEADER_OVERHEAD + ALIGNMENT - 1) & ~(ALIGNMENT - 1)) - BLOCK_HEADER_OVERHEAD)
 
-// a free block holds its two links and the next block's prev_phys
+// Free blocks need two links and the next block's prev_phys.
 #define MM_FREELIST_LINKS_BYTES (2 * sizeof(void*))
 #define MM_PREV_PHYS_FOOTER_BYTES (sizeof(void*))
 #define MM_MIN_FREE_PAYLOAD_BYTES (MM_FREELIST_LINKS_BYTES + MM_PREV_PHYS_FOOTER_BYTES)
 #define TLSF_MIN_BLOCK_SIZE BLOCK_ROUND(MM_MIN_FREE_PAYLOAD_BYTES)
 
-// callers bound size by ALLOC_SIZE_MAX first, so this can't overflow
+// Callers bound size by ALLOC_SIZE_MAX first.
 MM_INLINE size_t align_size(size_t size) {
   return size < TLSF_MIN_BLOCK_SIZE ? TLSF_MIN_BLOCK_SIZE : BLOCK_ROUND(size);
 }
 
-// header, padding to the first payload, the first size word and the epilogue
+// Pool header, alignment padding, block header, epilogue.
 #define POOL_OVERHEAD (sizeof(struct mm_pool) + ALIGNMENT + BLOCK_HEADER_OVERHEAD)
 
 // Size classes
 
-// fl >= 1 is one power of two split into SL_INDEX_COUNT classes. below SMALL_BLOCK_SIZE everything is fl 0,
-// split into classes ALIGNMENT apart
+// fl >= 1 splits each power of two; fl 0 covers small blocks in ALIGNMENT steps.
 #define SL_INDEX_COUNT_LOG2 MEMOMAN_SL_LOG2
 #define SL_INDEX_COUNT (1 << SL_INDEX_COUNT_LOG2)
 #define FL_INDEX_MAX MEMOMAN_MAX_BLOCK_LOG2
@@ -118,7 +114,7 @@ MM_INLINE tlsf_block_t* pool_epilogue(mm_pool_t pool) { return (tlsf_block_t*)(p
 
 static const size_t SMALL_BLOCK_SIZE = (size_t)1 << FL_INDEX_SHIFT;
 static const size_t BLOCK_SIZE_MAX = (size_t)1 << FL_INDEX_MAX;
-// with its size word, the largest block fills the last class exactly
+// Largest block fills the last class exactly.
 static const size_t ALLOC_SIZE_MAX = ((size_t)1 << FL_INDEX_MAX) - BLOCK_HEADER_OVERHEAD;
 
 MM_STATIC_ASSERT((ALIGNMENT & (ALIGNMENT - 1)) == 0, alignment_power_of_two);
@@ -188,7 +184,7 @@ MM_INLINE void block_set_free(tlsf_block_t* block) { block->size |= TLSF_BLOCK_F
 MM_INLINE void block_set_used(tlsf_block_t* block) { block->size &= ~TLSF_BLOCK_FREE; }
 MM_INLINE void block_set_prev_free(tlsf_block_t* block) { block->size |= TLSF_PREV_FREE; }
 MM_INLINE void block_set_prev_used(tlsf_block_t* block) { block->size &= ~TLSF_PREV_FREE; }
-// prev_phys, only valid while the previous block is free
+// Valid only while the previous block is free.
 MM_INLINE tlsf_block_t** block_prev_slot(tlsf_block_t* block) { return (tlsf_block_t**)block - 1; }
 MM_INLINE tlsf_block_t* block_prev(tlsf_block_t* block) { return *block_prev_slot(block); }
 MM_INLINE void block_set_prev(tlsf_block_t* block, tlsf_block_t* prev) { *block_prev_slot(block) = prev; }
@@ -209,7 +205,7 @@ MM_INLINE void mapping_insert(size_t size, int* fli, int* sli) {
 
 // Free lists
 
-// doubly linked, ending at block_null. writes to block_null are harmless, so there are no end checks
+// Sentinel links make removal constant-time without end checks.
 #if defined(__wasm32__)
 MM_WASM_NOINLINE static
 #else
@@ -245,8 +241,7 @@ MM_WASM_NOINLINE static void insert_free_block(mm_t ctrl, tlsf_block_t* block) {
 
 MM_INLINE void* block_to_user(tlsf_block_t* block) { return (void*)((char*)block + BLOCK_START_OFFSET); }
 
-// a padded mm_memalign result is preceded by its block's address tagged with TLSF_BLOCK_FREE.
-// a used block's own size word never has that bit
+// Padded results store a tagged block pointer immediately before the user pointer.
 MM_INLINE tlsf_block_t* user_to_block(void* ptr) {
   const size_t word = *(size_t*)((char*)ptr - BLOCK_HEADER_OVERHEAD);
   if (word & TLSF_BLOCK_FREE) return (tlsf_block_t*)(word & ~TLSF_BLOCK_FREE);
@@ -273,7 +268,7 @@ MM_INLINE tlsf_block_t* block_absorb(tlsf_block_t* block, tlsf_block_t* next) {
   return block;
 }
 
-// empties every list. mm_reset keeps the pools
+// Empty lists; mm_reset keeps pools.
 static void control_construct(mm_t ctrl) {
   memset(ctrl, 0, offsetof(struct mm_allocator, blocks));
   ctrl->block_null.next_free = ctrl->block_null.prev_free = &ctrl->block_null;
@@ -296,7 +291,7 @@ MM_INLINE int block_can_split(tlsf_block_t* block, size_t size) {
   return block_size(block) >= size + BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE;
 }
 
-// returns the free remainder, not yet on a list
+// Returns the unlisted free remainder.
 MM_INLINE tlsf_block_t* split_block(tlsf_block_t* block, size_t size) {
   if (!block_can_split(block, size)) return NULL;
   size_t remainder_size = block_size(block) - size - BLOCK_HEADER_OVERHEAD;
@@ -319,7 +314,7 @@ MM_INLINE tlsf_block_t* block_merge_next(mm_t ctrl, tlsf_block_t* block) {
   return block;
 }
 
-// a used block's tail can border a free block, merge them first
+// Merge a free tail before trimming a used block.
 static void block_trim_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
   if (block_can_split(block, size)) {
     tlsf_block_t* remainder = split_block(block, size);
@@ -330,15 +325,14 @@ static void block_trim_used(mm_t ctrl, tlsf_block_t* block, size_t size) {
 
 // Free-block search
 
-// good fit: the first non-empty class from the first one where every block fits.
-// if there is none, the head of the request's own class may still fit
+// Find the first class guaranteed to fit; otherwise try the request class head.
 static tlsf_block_t* block_locate_free(mm_t ctrl, size_t size) {
   int fl, sl;
   mapping_insert(size, &fl, &sl);
 #ifdef MEMOMAN_NO_BUILTINS
   if ((unsigned)fl >= FL_INDEX_COUNT || (unsigned)sl >= SL_INDEX_COUNT) return NULL;
 #endif
-  // start one class up, unless size is the smallest of its class or the classes are linear
+  // Skip a class only when its blocks may be too small.
   // Rounded payloads are alignment multiples minus the header. When the
   // header is smaller than alignment, they cannot hit a logarithmic bin boundary.
   const int up = fl && (size & (((size_t)1 << (fl + MM_ALIGN_SHIFT - 1)) - 1));
@@ -389,7 +383,7 @@ MM_WASM_NOINLINE static void* block_prepare_used(mm_t ctrl, tlsf_block_t* block,
   return NULL;
 }
 
-// the whole pool becomes one free block. its prev_phys slot is never read
+// The pool becomes one free block; its prev_phys slot is unused.
 static void pool_init_blocks(mm_t ctrl, mm_pool_t pool) {
   tlsf_block_t* block = pool_first_block(pool);
   tlsf_block_t* epilogue = pool_epilogue(pool);
@@ -401,7 +395,7 @@ static void pool_init_blocks(mm_t ctrl, mm_pool_t pool) {
 
 // Heap validation
 
-// free blocks found in the pools and on the lists must match by count and by this order-independent hash
+// Match physical free blocks to list entries by count and order-independent hash.
 MM_INLINE uintptr_t addr_mix(const void* p) {
   uintptr_t x = (uintptr_t)p * (uintptr_t)0x9E3779B97F4A7C15ull;
   return x ^ (x >> 16);
@@ -410,7 +404,7 @@ MM_INLINE uintptr_t addr_mix(const void* p) {
 int mm_validate(mm_t ctrl) {
   if (!ctrl) return 0;
 
-  // pools. the byte total also catches a cycle in the pool list
+  // Pool bytes also detect a cycle in the list.
   size_t pool_bytes = 0, phys_blocks = 0;
   uintptr_t phys_hash = 0;
   for (mm_pool_t pool = ctrl->pools; pool; pool = pool->next) {
@@ -425,14 +419,14 @@ int mm_validate(mm_t ctrl) {
   }
   if (pool_bytes != ctrl->total_pool_size) return 0;
 
-  // bitmaps: no stray bits, and an fl bit exactly where its sl word is nonzero
+  // Check bitmap bounds and FL/SL consistency.
   if (ctrl->fl_bitmap >> (FL_INDEX_COUNT - 1) >> 1) return 0;
   for (int fl = 0; fl < FL_INDEX_COUNT; fl++) {
     if (ctrl->sl_bitmap[fl] >> (SL_INDEX_COUNT - 1) >> 1) return 0;
     if (!ctrl->sl_bitmap[fl] != !(ctrl->fl_bitmap & (1u << fl))) return 0;
   }
 
-  // lists: a bit exactly for each non-empty list, links agree both ways, every block in its own class
+  // Check list bits, links, and block classes.
   const size_t max_list_nodes = ctrl->total_pool_size / TLSF_MIN_BLOCK_SIZE;
   const tlsf_block_t* sentinel = &ctrl->block_null;
   size_t list_blocks = 0;
@@ -460,7 +454,7 @@ int mm_validate_pool(mm_pool_t p) {
   tlsf_block_t* epilogue = pool_epilogue(p);
   if (epilogue->size & ~TLSF_PREV_FREE) return 0;
 
-  // every PREV_FREE and prev_phys matches the block before. no two free blocks touch
+  // Check predecessor metadata and ensure adjacent free blocks were coalesced.
   tlsf_block_t* prev = NULL;
   for (tlsf_block_t* block = pool_first_block(p);; prev = block, block = block_next(block)) {
     const int prev_free = prev && block_is_free(prev);
@@ -489,8 +483,7 @@ mm_t mm_create(void* mem) {
 
 MM_INLINE int pool_span_fits(mm_pool_t pool, uintptr_t end) {
   const uintptr_t first = (uintptr_t)pool_first_block(pool);
-  // Check ordering and minimum room before subtracting: an undersized or
-  // misaligned span must not wrap into an apparently enormous pool.
+  // Check bounds before subtracting to avoid underflow.
   if (end < first) return 0;
   const uintptr_t span = end - first;
   const uintptr_t minimum = 2 * BLOCK_HEADER_OVERHEAD + TLSF_MIN_BLOCK_SIZE;
@@ -510,8 +503,7 @@ MM_INLINE void pool_register(mm_t ctrl, mm_pool_t* link, mm_pool_t pool, uintptr
 mm_t mm_create_with_pool(void* mem, size_t bytes) {
   if (bytes < sizeof(struct mm_allocator)) return NULL;
   if (!mem || (uintptr_t)mem % sizeof(size_t) || bytes > UINTPTR_MAX - (uintptr_t)mem) return NULL;
-  // Validate the adjacent first pool before writing the control structure so
-  // every failure leaves the caller's buffer untouched.
+  // Validate before writing so failure leaves mem untouched.
   mm_pool_t pool = (mm_pool_t)((char*)mem + sizeof(struct mm_allocator));
   const uintptr_t end = ((uintptr_t)mem + bytes) & ~(uintptr_t)(ALIGNMENT - 1);
   if (!pool_span_fits(pool, end)) return NULL;
@@ -547,7 +539,7 @@ mm_pool_t mm_add_pool(mm_t ctrl, void* mem, size_t bytes) {
   const uintptr_t end = limit & ~(uintptr_t)(ALIGNMENT - 1);
   if (!pool_span_fits(mem, end)) return NULL;
 
-  // no overlap. append, so mm_get_pool returns the first pool
+  // Append pools so mm_get_pool() stays stable.
   mm_pool_t* link = &ctrl->pools;
   for (; *link; link = &(*link)->next) {
     if (start < (uintptr_t)(*link)->end && end > (uintptr_t)*link) return NULL;
@@ -562,7 +554,7 @@ int mm_remove_pool(mm_t ctrl, mm_pool_t pool) {
   mm_pool_t* link = &ctrl->pools;
   while (*link && *link != pool) link = &(*link)->next;
   if (!pool || !*link) return 0;
-  // coalescing is immediate, so an unused pool is one free block
+  // Coalescing makes an unused pool a single free block.
   tlsf_block_t* block = pool_first_block(pool);
   if (!block_is_free(block) || block_next(block) != pool_epilogue(pool)) return 0;
   remove_free_block(ctrl, block);
@@ -596,7 +588,7 @@ void mm_free(mm_t ctrl, void* ptr) {
     size += BLOCK_HEADER_OVERHEAD + block_size(next);
     next = block_next(next);
   }
-  // The merged block has no free predecessor. Link only its final successor.
+  // The merged block has no free predecessor.
   block->size = size | TLSF_BLOCK_FREE;
   block_set_prev(next, block);
   block_set_prev_free(next);
@@ -619,7 +611,7 @@ void* mm_realloc(mm_t ctrl, void* ptr, size_t size) {
   tlsf_block_t* next = block_next(block);
   size_t combined = current_size + BLOCK_HEADER_OVERHEAD + block_size(next);
 
-  // move if padded, or if the free next block isn't enough. the epilogue is used, so a pool's last block moves
+  // Move padded blocks or when the next free block cannot satisfy growth.
   if (padded || (adjusted_size > current_size && (!block_is_free(next) || adjusted_size > combined))) {
     void* new_ptr = mm_malloc(ctrl, size);
     if (new_ptr) {
@@ -646,7 +638,7 @@ void* mm_memalign(mm_t ctrl, size_t align, size_t bytes) {
   if (!ctrl || bytes - 1 >= ALLOC_SIZE_MAX) return NULL;
   const size_t size = align_size(bytes);
 
-  // pad inside one block: search with room for the worst padding, then tag the result for user_to_block
+  // Reserve worst-case padding and tag the result for user_to_block().
 #ifdef MEMOMAN_EXPERIMENT_SHARED_ALLOC
   const size_t search = size + (align > ALIGNMENT ? align - ALIGNMENT : 0);
 #else
